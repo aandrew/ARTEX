@@ -79,9 +79,8 @@ type Server struct {
 	// rejected until login reads it again.
 	pwdVersion atomic.Int64
 	pwdState   atomic.Int32
-	// authHashKey and authVersionKey override the settings keys. Empty uses
-	// the production keys. Tests set unique keys so a shared database is left alone.
-	authHashKey    string
+	// authVersionKey overrides the settings key for the password epoch. Empty
+	// uses the production key. Tests set a unique key so a shared database is left alone.
 	authVersionKey string
 	// sessions backs session tokens; nil uses m.pg (sessionStore). sessCache
 	// limits session row reads and last_seen_at writes.
@@ -3610,19 +3609,11 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := extractToken(r)
-	principal, status, ok := s.authenticateForPerm(tok, perm.Admin)
+	pr, ok := s.authenticateSSE(w, tok, perm.Admin)
 	if !ok {
-		switch status {
-		case http.StatusServiceUnavailable:
-			writeErr(w, status, errDataSourceUnavailable)
-		case http.StatusForbidden:
-			writeErr(w, status, "admin role required")
-		default:
-			writeErr(w, http.StatusUnauthorized, "token is invalid or expired")
-		}
 		return
 	}
-	release, ok := s.acquireSSESlot(principal.UserID)
+	release, ok := s.acquireSSESlot(pr.UserID)
 	if !ok {
 		writeErr(w, http.StatusTooManyRequests, "too many concurrent event streams")
 		return
@@ -3684,16 +3675,8 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	tok := extractToken(r)
-	principal, status, ok := s.authenticateForPerm(tok, perm.ReadOnly)
+	pr, ok := s.authenticateSSE(w, tok, perm.ReadOnly)
 	if !ok {
-		switch status {
-		case http.StatusServiceUnavailable:
-			writeErr(w, status, errDataSourceUnavailable)
-		case http.StatusForbidden:
-			writeErr(w, status, "forbidden")
-		default:
-			writeErr(w, http.StatusUnauthorized, "token is invalid or expired")
-		}
 		return
 	}
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
@@ -3706,7 +3689,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "streaming unsupported")
 		return
 	}
-	release, ok := s.acquireSSESlot(principal.UserID)
+	release, ok := s.acquireSSESlot(pr.UserID)
 	if !ok {
 		writeErr(w, http.StatusTooManyRequests, "too many concurrent event streams")
 		return

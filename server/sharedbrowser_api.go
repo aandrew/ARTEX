@@ -151,23 +151,15 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := extractToken(r)
-	principal, status, ok := s.authenticateForPerm(tok, perm.Admin)
+	pr, ok := s.authenticateSSE(w, tok, perm.Admin)
 	if !ok {
-		switch status {
-		case http.StatusServiceUnavailable:
-			writeErr(w, status, errDataSourceUnavailable)
-		case http.StatusForbidden:
-			writeErr(w, status, "admin role required")
-		default:
-			writeErr(w, http.StatusUnauthorized, "token is invalid or expired")
-		}
 		return
 	}
 	if s.browser == nil {
 		writeErr(w, 409, "the shared browser is turned off (opt-in via -shared-browser or ARTEX_SHARED_BROWSER=true)")
 		return
 	}
-	release, ok := s.acquireSSESlot(principal.UserID)
+	release, ok := s.acquireSSESlot(pr.UserID)
 	if !ok {
 		writeErr(w, http.StatusTooManyRequests, "too many concurrent event streams")
 		return

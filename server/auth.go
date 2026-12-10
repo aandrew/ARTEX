@@ -34,7 +34,6 @@ import (
 
 const (
 	jwtKeyFilename    = "jwt.key"
-	authPassKey       = "auth.password_hash"
 	authPwdVersionKey = "auth.password_version"
 	jwtTTL            = 7 * 24 * time.Hour
 	keyChars          = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -49,13 +48,10 @@ const (
 
 	pwdLimitTokenPrefix = "tok:"
 	pwdLimitUIDPrefix   = "uid:"
-
-	RoleAdmin    = db.RoleAdmin
-	RoleReadOnly = db.RoleReadOnly
 )
 
-// Principal is the authenticated caller attached to a request context.
-type Principal struct {
+// principal is the authenticated caller attached to a request context.
+type principal struct {
 	UserID   int64
 	Username string
 	Role     string
@@ -63,28 +59,20 @@ type Principal struct {
 
 type principalCtxKey struct{}
 
-func requestPrincipalFromCtx(r *http.Request) (Principal, bool) {
-	p, ok := r.Context().Value(principalCtxKey{}).(Principal)
+func requestPrincipalFromCtx(r *http.Request) (principal, bool) {
+	p, ok := r.Context().Value(principalCtxKey{}).(principal)
 	return p, ok
 }
 
-func withPrincipal(r *http.Request, p Principal) *http.Request {
+func withPrincipal(r *http.Request, p principal) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), principalCtxKey{}, p))
 }
 
-// dummyBcryptHash is a valid cost-10 bcrypt hash used to equalize login latency
-// when the username does not exist, is non-local, has no password, or is disabled.
-var dummyBcryptHash = mustGenerateDummyBcryptHash()
-
-func mustGenerateDummyBcryptHash() []byte {
-	var raw [32]byte
-	_, _ = rand.Read(raw[:])
-	h, err := bcrypt.GenerateFromPassword(raw[:], bcrypt.DefaultCost)
-	if err != nil {
-		panic("auth: generate dummy bcrypt hash: " + err.Error())
-	}
-	return h
-}
+// dummyBcryptHash is a precomputed valid cost-10 bcrypt hash (of discarded
+// random bytes) used to equalize login latency when the username does not
+// exist, is non-local, has no password, or is disabled, without paying bcrypt
+// cost during package init.
+var dummyBcryptHash = []byte("$2a$10$5rSfkaBtrLr8oNrIVEr3nuIYgWzbs52jYUL0mZrrnf0DCX2ViD3R2")
 
 // loginBcryptCompare is a test seam for verifying unconditional bcrypt execution
 // on unknown/disabled users during login.
@@ -315,11 +303,11 @@ func (s *Server) sessionOK(token string) bool {
 	return claims != nil
 }
 
-// authenticate validates token and returns its authoritative Principal.
-func (s *Server) authenticate(token string) (Principal, bool) {
+// authenticate validates token and returns its authoritative principal.
+func (s *Server) authenticate(token string) (principal, bool) {
 	claims, p, err := s.checkSessionPrincipal(token)
 	if err != nil || claims == nil {
-		return Principal{}, false
+		return principal{}, false
 	}
 	return p, true
 }
@@ -334,61 +322,61 @@ func (s *Server) checkSession(token string) (*sessionClaims, error) {
 	return claims, err
 }
 
-// checkSessionPrincipal validates token and resolves its Principal from the
+// checkSessionPrincipal validates token and resolves its principal from the
 // live user_sessions/users join (or legacy ARTEX token rules when claims.ID is
 // empty).
-func (s *Server) checkSessionPrincipal(token string) (*sessionClaims, Principal, error) {
+func (s *Server) checkSessionPrincipal(token string) (*sessionClaims, principal, error) {
 	if token == "" || s.pwdState.Load() == pwdUnreadable {
-		return nil, Principal{}, nil
+		return nil, principal{}, nil
 	}
 	claims, ok := verifiedClaims(token, s.jwtKey, s.pwdVersion.Load())
 	if !ok {
-		return nil, Principal{}, nil
+		return nil, principal{}, nil
 	}
 	if claims.ID == "" {
 		if !legacyTokenOK(claims) {
-			return nil, Principal{}, nil
+			return nil, principal{}, nil
 		}
 		if store := s.sessionStore(); store != nil {
 			u, err := store.GetUserByUsername(claims.Subject)
 			if err != nil {
 				logSessionStoreError("legacy user lookup", err)
-				return nil, Principal{}, err
+				return nil, principal{}, err
 			}
 			if u == nil || u.DisabledAt != nil {
-				return nil, Principal{}, nil
+				return nil, principal{}, nil
 			}
 			role := u.Role
 			if role == "" {
 				role = db.RoleAdmin
 			}
 			if !db.ValidRole(role) {
-				return nil, Principal{}, nil
+				return nil, principal{}, nil
 			}
-			return claims, Principal{UserID: u.ID, Username: u.Username, Role: role}, nil
+			return claims, principal{UserID: u.ID, Username: u.Username, Role: role}, nil
 		}
-		return claims, Principal{Username: claims.Subject, Role: db.RoleAdmin}, nil
+		return claims, principal{Username: claims.Subject, Role: db.RoleAdmin}, nil
 	}
 	p, active, err := s.sessionPrincipal(claims.ID, claims)
 	if err != nil || !active {
-		return nil, Principal{}, err
+		return nil, principal{}, err
 	}
 	return claims, p, nil
 }
 
-// requestPrincipal returns the Principal already validated by requireAuth on r,
+// requestPrincipal returns the principal already validated by requireAuth on r,
 // or falls back to validating the bearer token when called directly or on a
 // route exempt from requireAuth by prefix.
-func (s *Server) requestPrincipal(r *http.Request) (Principal, bool, error) {
+func (s *Server) requestPrincipal(r *http.Request) (principal, bool, error) {
 	if p, ok := requestPrincipalFromCtx(r); ok {
 		return p, true, nil
 	}
 	claims, p, err := s.checkSessionPrincipal(extractToken(r))
 	if err != nil {
-		return Principal{}, false, err
+		return principal{}, false, err
 	}
 	if claims == nil {
-		return Principal{}, false, nil
+		return principal{}, false, nil
 	}
 	return p, true, nil
 }
@@ -411,11 +399,9 @@ var legacyTokenLog sync.Once
 // version. Returning false here forces them to sign in again (#790,
 // question 4); once jwtTTL has passed after the upgrade, this can go.
 //
-// The disabled state of the user is not checked here: these tokens are all
-// for ARTEX, the break-glass account, which db.DisableUser refuses to
-// disable while it is the last enabled break-glass user, and no code in this
-// release disables users. The phase that adds other users and their
-// disabling must check it or drop this function.
+// legacyTokenOK checks only the token timestamps; checkSessionPrincipal also
+// looks up the user in the session store when available and rejects missing,
+// disabled, or invalid-role accounts.
 func legacyTokenOK(c *sessionClaims) bool {
 	if c.IssuedAt == nil || c.ExpiresAt == nil ||
 		!c.IssuedAt.Before(legacyIssuedBefore) || c.ExpiresAt.Sub(c.IssuedAt.Time) > jwtTTL {
@@ -427,7 +413,8 @@ func legacyTokenOK(c *sessionClaims) bool {
 	return true
 }
 
-// artexUsername is the single account login accepts.
+// artexUsername is the default break-glass admin username used when /setup
+// omits a username and by legacy single-user helpers.
 const artexUsername = "ARTEX"
 
 // sessionStore is the part of *db.DB that backs session tokens. A field on
@@ -455,16 +442,16 @@ func (s *Server) sessionStore() sessionStore {
 }
 
 // sessionPrincipal reports whether the session row id exists, is not revoked,
-// has not expired, and belongs to an enabled user, returning its Principal.
+// has not expired, and belongs to an enabled user, returning its principal.
 // Any store error rejects the session. A row found active is trusted for
 // sessionRecheck without another read (sessionCache), so a streaming handler
 // that checks its token on every event does not read the table on every event.
 // The use is recorded in last_seen_at at most once per sessionTouchInterval
 // per session and process, roughly.
-func (s *Server) sessionPrincipal(id string, claims *sessionClaims) (Principal, bool, error) {
+func (s *Server) sessionPrincipal(id string, claims *sessionClaims) (principal, bool, error) {
 	store := s.sessionStore()
 	if store == nil {
-		return Principal{}, false, errNoSessionStore
+		return principal{}, false, errNoSessionStore
 	}
 	now := time.Now()
 	if p, ok := s.sessCache.freshPrincipal(id, now); ok {
@@ -474,24 +461,24 @@ func (s *Server) sessionPrincipal(id string, claims *sessionClaims) (Principal, 
 	sess, err := store.GetSession(id)
 	if err != nil {
 		logSessionStoreError("session lookup", err)
-		return Principal{}, false, err
+		return principal{}, false, err
 	}
 	if sess == nil || !sess.Active(now) {
-		return Principal{}, false, nil
+		return principal{}, false, nil
 	}
 	if claims != nil && claims.UID > 0 && sess.UserID != claims.UID {
-		return Principal{}, false, nil
+		return principal{}, false, nil
 	}
 	if s.sessCache.touchDue(id, now) {
 		ok, err := store.TouchSession(id)
 		if err != nil {
 			s.sessCache.forget(id)
 			logSessionStoreError("session touch", err)
-			return Principal{}, false, err
+			return principal{}, false, err
 		}
 		if !ok { // revoked or expired since the read
 			s.sessCache.forget(id)
-			return Principal{}, false, nil
+			return principal{}, false, nil
 		}
 	}
 	username := sess.Username
@@ -500,9 +487,9 @@ func (s *Server) sessionPrincipal(id string, claims *sessionClaims) (Principal, 
 	}
 	role := sess.UserRole
 	if !db.ValidRole(role) {
-		return Principal{}, false, nil
+		return principal{}, false, nil
 	}
-	p := Principal{
+	p := principal{
 		UserID:   sess.UserID,
 		Username: username,
 		Role:     role,
@@ -528,10 +515,11 @@ func logSessionStoreError(what string, err error) {
 const (
 	// sessionRecheck is how long a session row found active is trusted
 	// without reading it again. A revocation in this process (logout,
-	// password change) takes effect at once; one written by another process
-	// (rotate-secrets, reset-password.sh) within this time. The same holds
-	// for a disabled user (the row read joins users): code in this process
-	// that calls db.DisableUser must call sessCache.revokedAll after it.
+	// password change, role change, disable, delete) takes effect at once via
+	// sessCache.revoked / revokedUser / revokedAll; one written by another
+	// process (rotate-secrets, reset-password.sh) takes effect within this
+	// window. The same holds for user role and disabled state because
+	// GetSession joins users.
 	sessionRecheck       = 2 * time.Second
 	sessionTouchInterval = time.Minute
 	sessionCacheMax      = 4096
@@ -555,7 +543,7 @@ type sessionCache struct {
 type sessionCacheEntry struct {
 	activeUntil time.Time // zero: not trusted, read the row
 	touched     time.Time
-	principal   Principal
+	principal   principal
 }
 
 func (c *sessionCache) generation() uint64 {
@@ -570,15 +558,15 @@ func (c *sessionCache) fresh(id string, now time.Time) bool {
 	return ok
 }
 
-// freshPrincipal returns the cached Principal when id is still trusted.
-func (c *sessionCache) freshPrincipal(id string, now time.Time) (Principal, bool) {
+// freshPrincipal returns the cached principal when id is still trusted.
+func (c *sessionCache) freshPrincipal(id string, now time.Time) (principal, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[id]
 	if ok && now.Before(e.activeUntil) {
 		return e.principal, true
 	}
-	return Principal{}, false
+	return principal{}, false
 }
 
 // touchDue reports whether last_seen_at should be written now, and if so
@@ -598,13 +586,13 @@ func (c *sessionCache) touchDue(id string, now time.Time) bool {
 // remember trusts id as active until now+sessionRecheck (never past its
 // expiry), unless a revocation happened since gen was read.
 func (c *sessionCache) remember(id string, gen uint64, now, expires time.Time) {
-	c.rememberPrincipal(id, gen, now, expires, Principal{})
+	c.rememberPrincipal(id, gen, now, expires, principal{})
 }
 
 // rememberPrincipal trusts id as active with principal p until
 // now+sessionRecheck (never past its expiry), unless a revocation happened
 // since gen was read.
-func (c *sessionCache) rememberPrincipal(id string, gen uint64, now, expires time.Time, p Principal) {
+func (c *sessionCache) rememberPrincipal(id string, gen uint64, now, expires time.Time, p principal) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen != c.gen {
@@ -772,13 +760,6 @@ func sessionUserAgent(r *http.Request) string {
 	}, strings.ToValidUTF8(ua, ""))
 }
 
-func (s *Server) passwordHashKey() string {
-	if s.authHashKey != "" {
-		return s.authHashKey
-	}
-	return authPassKey
-}
-
 func (s *Server) passwordVersionKey() string {
 	if s.authVersionKey != "" {
 		return s.authVersionKey
@@ -813,7 +794,7 @@ func requestClaims(r *http.Request) *sessionClaims {
 }
 
 // approver is who a human decision is recorded for: the authenticated user's
-// username. It uses the Principal/claims requireAuth validated, so the decision
+// username. It uses the principal/claims requireAuth validated, so the decision
 // is recorded for the session that was let in, without a second check that a
 // concurrent logout could fail. Without them (a handler called directly) it
 // checks the token itself.
@@ -915,7 +896,7 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			writeErr(w, 401, "Unauthorized")
 			return
 		}
-		claims, principal, err := s.checkSessionPrincipal(tok)
+		claims, pr, err := s.checkSessionPrincipal(tok)
 		if err != nil {
 			writeErr(w, 503, errDataSourceUnavailable)
 			return
@@ -925,7 +906,7 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), sessionClaimsKey{}, claims)
-		ctx = context.WithValue(ctx, principalCtxKey{}, principal)
+		ctx = context.WithValue(ctx, principalCtxKey{}, pr)
 		h.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -1135,9 +1116,9 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/auth/change-password — changes the caller's own password. Requires
-// a valid session (this route is under /api/auth/* which requireAuth exempts,
-// so the token is validated here) AND the current password. Revokes only the
-// caller's sessions without bumping the global password epoch.
+// a valid session (enforced by requireAuth, with requestPrincipal falling back
+// to token validation if called directly) AND the current password. Revokes
+// only the caller's sessions without bumping the global password epoch.
 func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -1185,7 +1166,15 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	if user == nil || user.Source != db.UserSourceLocal || user.PasswordHash == "" || user.DisabledAt != nil {
+	if user == nil || user.DisabledAt != nil {
+		writeErr(w, 403, "Password not initialized; set a password first")
+		return
+	}
+	if user.Source != db.UserSourceLocal {
+		writeErr(w, 403, "Password change is only available for local accounts")
+		return
+	}
+	if user.PasswordHash == "" {
 		writeErr(w, 403, "Password not initialized; set a password first")
 		return
 	}
@@ -1215,10 +1204,10 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/auth/logout — revokes the session of the request's token and
-// answers 204. requireAuth exempts /api/auth/*, so the token is checked here:
-// an invalid one gets 401. A token issued before session rows has no jti and
-// nothing to revoke; it gets 204 too and stays valid until it expires
-// (legacyTokenOK).
+// answers 204. Enforced by requireAuth and re-checked here to extract the jti
+// (an invalid token gets 401 if called directly). A token issued before
+// session rows has no jti and nothing to revoke; it gets 204 too and stays
+// valid until it expires (legacyTokenOK).
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 	claims, err := s.checkSession(extractToken(r))
 	if err != nil {

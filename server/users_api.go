@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -43,7 +44,8 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	users, err := pg.ListUsers()
 	if err != nil {
-		writeErr(w, 500, "failed to list users: "+err.Error())
+		log.Printf("[users] listing users failed: %v", err)
+		writeErr(w, 500, "failed to list users")
 		return
 	}
 	out := make([]userDTO, 0, len(users))
@@ -90,7 +92,13 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "Password encryption failed")
 		return
 	}
-	u, err := pg.CreateLocalUser(username, string(hash), req.Role)
+	u, err := pg.CreateUser(db.NewUser{
+		Username:     username,
+		DisplayName:  username,
+		PasswordHash: string(hash),
+		Source:       db.UserSourceLocal,
+		Role:         req.Role,
+	})
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrUsernameTaken):
@@ -98,7 +106,8 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, db.ErrUserInvalid), errors.Is(err, db.ErrInvalidRole):
 			writeErr(w, 400, err.Error())
 		default:
-			writeErr(w, 500, "failed to create user: "+err.Error())
+			log.Printf("[users] creating user failed: %v", err)
+			writeErr(w, 500, "failed to create user")
 		}
 		return
 	}
@@ -106,8 +115,8 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 }
 
 // PATCH /api/users/{id} — updates role and/or disabled status, enforcing
-// self-modify (400) and last-active-admin (409) guards and revoking the
-// target user's sessions on role change or disable.
+// self-modify (400) and last-active-admin / last-break-glass (409) guards and
+// revoking the target user's sessions on role change or disable.
 func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -143,12 +152,13 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, db.ErrUserNotFound):
 			writeErr(w, 404, err.Error())
-		case errors.Is(err, db.ErrLastAdmin):
+		case errors.Is(err, db.ErrLastAdmin), errors.Is(err, db.ErrLastBreakGlass):
 			writeErr(w, 409, err.Error())
 		case errors.Is(err, db.ErrInvalidRole):
 			writeErr(w, 400, err.Error())
 		default:
-			writeErr(w, 500, "failed to update user: "+err.Error())
+			log.Printf("[users] updating user failed: %v", err)
+			writeErr(w, 500, "failed to update user")
 		}
 		return
 	}
@@ -195,7 +205,8 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, db.ErrUserInvalid):
 			writeErr(w, 400, err.Error())
 		default:
-			writeErr(w, 500, "failed to reset password: "+err.Error())
+			log.Printf("[users] resetting password failed: %v", err)
+			writeErr(w, 500, "failed to reset password")
 		}
 		return
 	}
@@ -203,8 +214,8 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// DELETE /api/users/{id} — deletes a user account, enforcing self-modify (400)
-// and last-active-admin (409) guards, and revoking sessions immediately.
+// DELETE /api/users/{id} — deletes a user account, enforcing self-delete (400)
+// and last-active-admin / last-break-glass (409) guards, and revoking sessions immediately.
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -216,17 +227,18 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p, authed, _ := s.requestPrincipal(r); authed && p.UserID == id {
-		writeErr(w, 400, "cannot modify your own role or active status")
+		writeErr(w, 400, "cannot delete your own account")
 		return
 	}
 	if err := pg.DeleteUser(id); err != nil {
 		switch {
 		case errors.Is(err, db.ErrUserNotFound):
 			writeErr(w, 404, err.Error())
-		case errors.Is(err, db.ErrLastAdmin):
+		case errors.Is(err, db.ErrLastAdmin), errors.Is(err, db.ErrLastBreakGlass):
 			writeErr(w, 409, err.Error())
 		default:
-			writeErr(w, 500, "failed to delete user: "+err.Error())
+			log.Printf("[users] deleting user failed: %v", err)
+			writeErr(w, 500, "failed to delete user")
 		}
 		return
 	}

@@ -52,18 +52,40 @@ func roleAllowedForPerm(role string, p perm.Perm) bool {
 // and checks that the caller's current role satisfies p. Used by long-lived
 // SSE handlers on connect and on every event/heartbeat tick so demoting,
 // disabling, or revoking a user terminates open streams promptly.
-func (s *Server) authenticateForPerm(token string, p perm.Perm) (Principal, int, bool) {
+func (s *Server) authenticateForPerm(token string, p perm.Perm) (principal, int, bool) {
 	claims, pr, err := s.checkSessionPrincipal(token)
 	if err != nil {
-		return Principal{}, http.StatusServiceUnavailable, false
+		return principal{}, http.StatusServiceUnavailable, false
 	}
 	if claims == nil {
-		return Principal{}, http.StatusUnauthorized, false
+		return principal{}, http.StatusUnauthorized, false
 	}
 	if !roleAllowedForPerm(pr.Role, p) {
 		return pr, http.StatusForbidden, false
 	}
 	return pr, http.StatusOK, true
+}
+
+// authenticateSSE validates an SSE bearer token for permission p and writes
+// the matching error response on failure.
+func (s *Server) authenticateSSE(w http.ResponseWriter, tok string, p perm.Perm) (principal, bool) {
+	pr, status, ok := s.authenticateForPerm(tok, p)
+	if ok {
+		return pr, true
+	}
+	switch status {
+	case http.StatusServiceUnavailable:
+		writeErr(w, status, errDataSourceUnavailable)
+	case http.StatusForbidden:
+		if p == perm.Admin {
+			writeErr(w, status, "admin role required")
+		} else {
+			writeErr(w, status, "forbidden")
+		}
+	default:
+		writeErr(w, http.StatusUnauthorized, "token is invalid or expired")
+	}
+	return principal{}, false
 }
 
 // defaultMaxSSEPerUser caps concurrent SSE streams per user ID across all SSE
@@ -134,7 +156,7 @@ func (s *Server) requirePerm(mux *apiMux) http.Handler {
 					return
 				}
 				if !roleAllowedForPerm(pr.Role, p) {
-					writeErr(w, 403, "forbidden")
+					writeErr(w, 403, "Forbidden")
 					return
 				}
 				r = withPrincipal(r, pr)

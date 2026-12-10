@@ -59,7 +59,7 @@ func TestPasswordChangeWaitBlocksByIPAndToken(t *testing.T) {
 
 	// Rotating both IP and token still hits the per-UID bucket.
 	s = &Server{pwdLimit: newLoginLimiter(clk.now)}
-	p := Principal{UserID: 42, Username: "alice", Role: RoleAdmin}
+	p := principal{UserID: 42, Username: "alice", Role: db.RoleAdmin}
 	for i := range loginMaxAttempts {
 		req := withPrincipal(changePasswordRequest(fmt.Sprintf("198.51.100.%d:40000", i+1), fmt.Sprintf("tok-%d", i)), p)
 		if wait := s.passwordChangeWait(req); wait != 0 {
@@ -87,11 +87,10 @@ func changePasswordServer(t *testing.T, clk *fakeClock) (*Server, string, func(r
 		jwtKey:         []byte("0123456789abcdef0123456789abcdef"),
 		loginLimit:     newLoginLimiter(clk.now),
 		pwdLimit:       newLoginLimiter(clk.now),
-		authHashKey:    fmt.Sprintf("test.password_hash.%d", stamp),
 		authVersionKey: fmt.Sprintf("test.password_version.%d", stamp),
 	}
 	t.Cleanup(func() {
-		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2`, s.authHashKey, s.authVersionKey)
+		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, s.authVersionKey)
 		resetAuthUsersForTest(t, m.pg)
 	})
 	hash, err := bcrypt.GenerateFromPassword([]byte(changePasswordOK), bcrypt.MinCost)

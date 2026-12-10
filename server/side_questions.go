@@ -528,16 +528,8 @@ func (s *Server) cancelSideRequest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sideEvents(w http.ResponseWriter, r *http.Request) {
 	tok := extractToken(r)
-	principal, status, ok := s.authenticateForPerm(tok, perm.Admin)
+	pr, ok := s.authenticateSSE(w, tok, perm.Admin)
 	if !ok {
-		switch status {
-		case http.StatusServiceUnavailable:
-			writeErr(w, status, errDataSourceUnavailable)
-		case http.StatusForbidden:
-			writeErr(w, status, "admin role required")
-		default:
-			writeErr(w, http.StatusUnauthorized, "token is invalid or expired")
-		}
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -555,7 +547,7 @@ func (s *Server) sideEvents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "side question not found")
 		return
 	}
-	release, ok := s.acquireSSESlot(principal.UserID)
+	release, ok := s.acquireSSESlot(pr.UserID)
 	if !ok {
 		writeErr(w, http.StatusTooManyRequests, "too many concurrent event streams")
 		return

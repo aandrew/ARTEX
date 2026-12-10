@@ -63,11 +63,10 @@ func TestChangePasswordRevokesOldTokenAndKeepsItWhenSaveFails(t *testing.T) {
 		jwtKey:         []byte("0123456789abcdef0123456789abcdef"),
 		loginLimit:     newLoginLimiter(time.Now),
 		pwdLimit:       newLoginLimiter(time.Now),
-		authHashKey:    fmt.Sprintf("test.password_hash.%d", stamp),
 		authVersionKey: fmt.Sprintf("test.password_version.%d", stamp),
 	}
 	defer func() {
-		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2`, s.authHashKey, s.authVersionKey)
+		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, s.authVersionKey)
 		resetAuthUsersForTest(t, m.pg)
 	}()
 
@@ -200,11 +199,10 @@ func TestLoginRereadsPasswordVersionWhenUnreadable(t *testing.T) {
 		jwtKey:         []byte("0123456789abcdef0123456789abcdef"),
 		loginLimit:     newLoginLimiter(time.Now),
 		pwdLimit:       newLoginLimiter(time.Now),
-		authHashKey:    fmt.Sprintf("test.password_hash.%d", stamp),
 		authVersionKey: fmt.Sprintf("test.password_version.%d", stamp),
 	}
 	defer func() {
-		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2`, s.authHashKey, s.authVersionKey)
+		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, s.authVersionKey)
 		resetAuthUsersForTest(t, m.pg)
 	}()
 	s.setupToken = "setup-ok"

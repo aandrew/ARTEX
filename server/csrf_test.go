@@ -107,11 +107,10 @@ func TestCookieCSRFThroughRealMux(t *testing.T) {
 
 	resetAuthUsersForTest(t, m.pg)
 	stamp := time.Now().UnixNano()
-	s.authHashKey = fmt.Sprintf("test.password_hash.%d", stamp)
 	s.authVersionKey = fmt.Sprintf("test.password_version.%d", stamp)
 	prefix := fmt.Sprintf("csrf-%d-", stamp)
 	defer func() { // deferred, not t.Cleanup: it must run before m.Close
-		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2`, s.authHashKey, s.authVersionKey)
+		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, s.authVersionKey)
 		_, _ = m.pg.Exec(`DELETE FROM mcp_servers WHERE name LIKE $1`, prefix+"%")
 		resetAuthUsersForTest(t, m.pg)
 	}()

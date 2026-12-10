@@ -107,7 +107,7 @@ func TestMultiUserLoginDummyBcryptAndAuthMe(t *testing.T) {
 		Username string `json:"username"`
 		Role     string `json:"role"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil || me.Username != "alice" || me.Role != RoleAdmin || me.ID <= 0 {
+	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil || me.Username != "alice" || me.Role != db.RoleAdmin || me.ID <= 0 {
 		t.Fatalf("unexpected /api/auth/me payload: %s", w.Body.String())
 	}
 
@@ -143,7 +143,7 @@ func TestMultiUserLoginDummyBcryptAndAuthMe(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("GET /api/auth/me (readonly): status=%d body=%s", w.Code, w.Body.String())
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil || me.Username != "bob" || me.Role != RoleReadOnly {
+	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil || me.Username != "bob" || me.Role != db.RoleReadOnly {
 		t.Fatalf("bob /api/auth/me = %s, want username=bob role=readonly", w.Body.String())
 	}
 
@@ -223,8 +223,8 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 	if w := doAuthedJSON(t, h, "PATCH", fmt.Sprintf("/api/users/%d", admin1.ID), admin1Tok, `{"role":"readonly"}`); w.Code != 400 {
 		t.Fatalf("self demote: status=%d want 400; body=%s", w.Code, w.Body.String())
 	}
-	if w := doAuthedJSON(t, h, "DELETE", fmt.Sprintf("/api/users/%d", admin1.ID), admin1Tok, ""); w.Code != 400 {
-		t.Fatalf("self delete: status=%d want 400; body=%s", w.Code, w.Body.String())
+	if w := doAuthedJSON(t, h, "DELETE", fmt.Sprintf("/api/users/%d", admin1.ID), admin1Tok, ""); w.Code != 400 || !strings.Contains(w.Body.String(), "cannot delete your own account") {
+		t.Fatalf("self delete: status=%d want 400 with self-delete message; body=%s", w.Code, w.Body.String())
 	}
 
 	// Colon username -> 400; case-insensitive duplicate -> 409.
@@ -274,12 +274,12 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 
 	// Last-active-admin guard (409): create a second admin, disable them so
 	// admin1 is the sole active admin, then call PATCH/DELETE on admin1 via a
-	// direct admin Principal (bypassing self-modify guard while keeping admin1
+	// direct admin principal (bypassing self-modify guard while keeping admin1
 	// as the sole active admin in PG).
 	callAsOtherAdmin := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
-		r = withPrincipal(r, Principal{UserID: 999999, Username: "other-admin", Role: RoleAdmin})
+		r = withPrincipal(r, principal{UserID: 999999, Username: "other-admin", Role: db.RoleAdmin})
 		rec := httptest.NewRecorder()
 		s.requirePerm(s.apiRoutes()).ServeHTTP(rec, r)
 		return rec
@@ -329,6 +329,18 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 		t.Fatalf("new password login after reset: %d %s", w.Code, w.Body.String())
 	}
 	viewerTok3 := decodeToken(t, w)
+
+	// Break-glass guard (409): with two active admins (break-glass admin1 and
+	// non-break-glass viewer), viewer cannot disable or delete admin1.
+	if w := doAuthedJSON(t, h, "PATCH", fmt.Sprintf("/api/users/%d", admin1.ID), viewerTok3, `{"disabled":true}`); w.Code != 409 {
+		t.Fatalf("disable sole break-glass admin: status=%d want 409; body=%s", w.Code, w.Body.String())
+	}
+	if w := doAuthedJSON(t, h, "DELETE", fmt.Sprintf("/api/users/%d", admin1.ID), viewerTok3, ""); w.Code != 409 {
+		t.Fatalf("delete sole break-glass admin: status=%d want 409; body=%s", w.Code, w.Body.String())
+	}
+	if !s.sessionOK(admin1Tok) {
+		t.Fatal("refused break-glass disable/delete must leave admin1's session active")
+	}
 
 	// Delete user revokes target user's sessions immediately; admin1 stays alive.
 	if w := doAuthedJSON(t, h, "DELETE", fmt.Sprintf("/api/users/%d", viewer.ID), admin1Tok, ""); w.Code != 200 {

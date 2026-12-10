@@ -203,22 +203,6 @@ RETURNING `+userCols, username, n.DisplayName, n.Email, n.PasswordHash, source, 
 	return u, err
 }
 
-// CreateLocalUser creates a local password-authenticated user with an explicit
-// role (RoleAdmin or RoleReadOnly).
-func (d *DB) CreateLocalUser(username, passwordHash, role string) (*User, error) {
-	if !ValidRole(role) {
-		return nil, ErrInvalidRole
-	}
-	trimmed := strings.TrimSpace(username)
-	return d.CreateUser(NewUser{
-		Username:     trimmed,
-		DisplayName:  trimmed,
-		PasswordHash: passwordHash,
-		Source:       UserSourceLocal,
-		Role:         role,
-	})
-}
-
 // ListUsers returns all users ordered by id ASC.
 func (d *DB) ListUsers() ([]User, error) {
 	rows, err := d.Query(`SELECT ` + userCols + ` FROM users ORDER BY id ASC`)
@@ -267,15 +251,6 @@ func (d *DB) HasLocalPassword() (bool, error) {
 		return false, err
 	}
 	return exists, nil
-}
-
-// CountActiveAdmins returns the number of enabled users with role='admin'.
-func (d *DB) CountActiveAdmins() (int, error) {
-	var n int
-	if err := d.QueryRow(`SELECT count(*) FROM users WHERE role=$1 AND disabled_at IS NULL`, RoleAdmin).Scan(&n); err != nil {
-		return 0, err
-	}
-	return n, nil
 }
 
 // CreateFirstAdmin atomically bootstraps the initial local break-glass admin
@@ -363,37 +338,37 @@ RETURNING value`, versionKey).Scan(&raw); err != nil {
 	return u, version, true, nil
 }
 
-// lockActiveAdmins locks every enabled admin row in id order inside tx so two
-// concurrent demotions/disables/deletes cannot both remove the last active admin.
-func lockActiveAdmins(tx *sql.Tx) ([]int64, error) {
-	rows, err := tx.Query(`SELECT id FROM users WHERE role=$1 AND disabled_at IS NULL ORDER BY id FOR UPDATE`, RoleAdmin)
+// lockGuardedUsers locks every enabled admin and enabled break-glass row in id
+// order inside tx so concurrent demotions/disables/deletes cannot remove the
+// last active admin or the last enabled break-glass account.
+func lockGuardedUsers(tx *sql.Tx) (activeAdmins, enabledBreakGlass []int64, err error) {
+	rows, err := tx.Query(`SELECT id, role, is_break_glass FROM users WHERE disabled_at IS NULL AND (role=$1 OR is_break_glass) ORDER BY id FOR UPDATE`, RoleAdmin)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var ids []int64
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var role string
+		var breakGlass bool
+		if err := rows.Scan(&id, &role, &breakGlass); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, nil, err
 		}
-		ids = append(ids, id)
+		if role == RoleAdmin {
+			activeAdmins = append(activeAdmins, id)
+		}
+		if breakGlass {
+			enabledBreakGlass = append(enabledBreakGlass, id)
+		}
 	}
 	rows.Close()
-	return ids, rows.Err()
-}
-
-// SetRole updates a user's role inside a transaction, refusing to demote the
-// last active admin (ErrLastAdmin). When the role changes, all active sessions
-// of the user are revoked in the same transaction.
-func (d *DB) SetRole(id int64, role string) (*User, error) {
-	return d.UpdateUser(id, &role, nil)
+	return activeAdmins, enabledBreakGlass, rows.Err()
 }
 
 // UpdateUser updates role and/or disabled state in a single transaction,
-// enforcing the last-active-admin guard (ErrLastAdmin). Whenever role changes
-// or the user is disabled, all active sessions of that user are revoked in the
-// same transaction.
+// enforcing the last-active-admin (ErrLastAdmin) and last-enabled-break-glass
+// (ErrLastBreakGlass) guards. Whenever role changes or the user is disabled,
+// all active sessions of that user are revoked in the same transaction.
 func (d *DB) UpdateUser(id int64, role *string, disabled *bool) (*User, error) {
 	if role != nil && !ValidRole(*role) {
 		return nil, ErrInvalidRole
@@ -404,7 +379,7 @@ func (d *DB) UpdateUser(id int64, role *string, disabled *bool) (*User, error) {
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
-	activeAdmins, err := lockActiveAdmins(tx)
+	activeAdmins, enabledBreakGlass, err := lockGuardedUsers(tx)
 	if err != nil {
 		return nil, err
 	}
@@ -428,6 +403,9 @@ func (d *DB) UpdateUser(id int64, role *string, disabled *bool) (*User, error) {
 	curActiveAdmin := cur.Role == RoleAdmin && cur.DisabledAt == nil
 	if curActiveAdmin && (newRole != RoleAdmin || newDisabled) && len(activeAdmins) <= 1 {
 		return nil, ErrLastAdmin
+	}
+	if newDisabled && len(enabledBreakGlass) == 1 && enabledBreakGlass[0] == id {
+		return nil, ErrLastBreakGlass
 	}
 
 	var updated *User
@@ -484,7 +462,8 @@ func (d *DB) RotateUserPassword(id int64, hash string) (*User, error) {
 }
 
 // DeleteUser removes a user (cascading to user_sessions and user_identities) in
-// a transaction, refusing to delete the last active admin (ErrLastAdmin).
+// a transaction, refusing to delete the last active admin (ErrLastAdmin) or the
+// last enabled break-glass account (ErrLastBreakGlass).
 func (d *DB) DeleteUser(id int64) error {
 	tx, err := d.Begin()
 	if err != nil {
@@ -492,7 +471,7 @@ func (d *DB) DeleteUser(id int64) error {
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
-	activeAdmins, err := lockActiveAdmins(tx)
+	activeAdmins, enabledBreakGlass, err := lockGuardedUsers(tx)
 	if err != nil {
 		return err
 	}
@@ -505,6 +484,9 @@ func (d *DB) DeleteUser(id int64) error {
 	}
 	if cur.Role == RoleAdmin && cur.DisabledAt == nil && len(activeAdmins) <= 1 {
 		return ErrLastAdmin
+	}
+	if len(enabledBreakGlass) == 1 && enabledBreakGlass[0] == id {
+		return ErrLastBreakGlass
 	}
 	if _, err := tx.Exec(`DELETE FROM users WHERE id=$1`, id); err != nil {
 		return err
@@ -696,16 +678,6 @@ func (d *DB) RevokeSession(id string) (ok bool, err error) {
 // and returns how many it revoked.
 func (d *DB) RevokeUserSessions(userID int64) (int64, error) {
 	res, err := d.Exec(`UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-// DeleteUserSessions deletes all user_sessions rows belonging to userID and
-// returns how many rows were removed.
-func (d *DB) DeleteUserSessions(userID int64) (int64, error) {
-	res, err := d.Exec(`DELETE FROM user_sessions WHERE user_id=$1`, userID)
 	if err != nil {
 		return 0, err
 	}

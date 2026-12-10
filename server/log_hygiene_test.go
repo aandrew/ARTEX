@@ -78,8 +78,7 @@ func TestSetupTokenStaysOutOfLogSink(t *testing.T) {
 
 	resetAuthUsersForTest(t, m.pg)
 	defer resetAuthUsersForTest(t, m.pg)
-	s := &Server{m: m, jwtKey: []byte("0123456789abcdef0123456789abcdef"),
-		authHashKey: fmt.Sprintf("test.password_hash.%d", time.Now().UnixNano())}
+	s := &Server{m: m, jwtKey: []byte("0123456789abcdef0123456789abcdef")}
 	s.initSetupToken()
 	if s.setupToken == "" {
 		t.Fatal("no setup token generated while no password is set")

@@ -610,21 +610,30 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 		t.Fatalf("after CreateFirstAdmin HasLocalPassword = %v, %v; want true, nil", hasPw, err)
 	}
 
+	countActiveAdmins := func() int {
+		t.Helper()
+		var n int
+		if err := d.QueryRow(`SELECT count(*) FROM users WHERE role=$1 AND disabled_at IS NULL`, RoleAdmin).Scan(&n); err != nil {
+			t.Fatalf("count active admins: %v", err)
+		}
+		return n
+	}
+
 	admin1, err := d.GetLocalUserByUsername("artex")
 	if err != nil || admin1 == nil || admin1.Role != RoleAdmin {
 		t.Fatalf("GetLocalUserByUsername(artex) = %+v, %v", admin1, err)
 	}
-	if n, err := d.CountActiveAdmins(); err != nil || n != 1 {
-		t.Fatalf("CountActiveAdmins = %d, %v; want 1", n, err)
+	if n := countActiveAdmins(); n != 1 {
+		t.Fatalf("active admin count = %d, want 1", n)
 	}
 
-	// CreateLocalUser requires a valid role; non-local users are excluded by GetLocalUserByUsername.
-	if _, err := d.CreateLocalUser("badrole", "h", "superadmin"); !errors.Is(err, ErrInvalidRole) {
-		t.Fatalf("CreateLocalUser(badrole) = %v, want ErrInvalidRole", err)
+	// CreateUser requires a valid role; non-local users are excluded by GetLocalUserByUsername.
+	if _, err := d.CreateUser(NewUser{Username: "badrole", PasswordHash: "h", Source: UserSourceLocal, Role: "superadmin"}); !errors.Is(err, ErrInvalidRole) {
+		t.Fatalf("CreateUser(badrole) = %v, want ErrInvalidRole", err)
 	}
-	viewer, err := d.CreateLocalUser("viewer", "vh", RoleReadOnly)
+	viewer, err := d.CreateUser(NewUser{Username: "viewer", DisplayName: "viewer", PasswordHash: "vh", Source: UserSourceLocal, Role: RoleReadOnly})
 	if err != nil || viewer.Role != RoleReadOnly || viewer.Source != UserSourceLocal {
-		t.Fatalf("CreateLocalUser(viewer) = %+v, %v", viewer, err)
+		t.Fatalf("CreateUser(viewer) = %+v, %v", viewer, err)
 	}
 	if _, err := d.CreateUser(NewUser{Username: "sso-only", Source: UserSourceOIDC, Role: RoleReadOnly}); err != nil {
 		t.Fatal(err)
@@ -634,8 +643,9 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 	}
 
 	// Last active admin cannot be demoted, disabled, or deleted.
-	if _, err := d.SetRole(admin1.ID, RoleReadOnly); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("SetRole(last admin -> readonly) = %v, want ErrLastAdmin", err)
+	ro := RoleReadOnly
+	if _, err := d.UpdateUser(admin1.ID, &ro, nil); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("UpdateUser(last admin -> readonly) = %v, want ErrLastAdmin", err)
 	}
 	tr := true
 	if _, err := d.UpdateUser(admin1.ID, nil, &tr); !errors.Is(err, ErrLastAdmin) {
@@ -645,7 +655,7 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 		t.Fatalf("DeleteUser(last admin) = %v, want ErrLastAdmin", err)
 	}
 
-	// GetSession hydrates Username and UserRole; SetRole revokes only that user's sessions.
+	// GetSession hydrates Username and UserRole; UpdateUser revokes only that user's sessions.
 	if _, err := d.CreateSession("s-admin", admin1.ID, time.Now().Add(time.Hour), "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -656,7 +666,8 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 	if err != nil || vs == nil || vs.Username != "viewer" || vs.UserRole != RoleReadOnly {
 		t.Fatalf("GetSession(s-viewer) = %+v, %v", vs, err)
 	}
-	if _, err := d.SetRole(viewer.ID, RoleAdmin); err != nil {
+	adm := RoleAdmin
+	if _, err := d.UpdateUser(viewer.ID, &adm, nil); err != nil {
 		t.Fatalf("promote viewer: %v", err)
 	}
 	if s, _ := d.GetSession("s-viewer"); s == nil || s.RevokedAt == nil {
@@ -664,6 +675,15 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 	}
 	if s, _ := d.GetSession("s-admin"); s == nil || !s.Active(time.Now()) {
 		t.Fatalf("admin session after viewer role change = %+v, want active", s)
+	}
+
+	// With two active admins where only admin1 is break-glass, disabling or
+	// deleting admin1 must still be refused with ErrLastBreakGlass.
+	if _, err := d.UpdateUser(admin1.ID, nil, &tr); !errors.Is(err, ErrLastBreakGlass) {
+		t.Fatalf("UpdateUser(disable last break-glass with 2nd admin) = %v, want ErrLastBreakGlass", err)
+	}
+	if err := d.DeleteUser(admin1.ID); !errors.Is(err, ErrLastBreakGlass) {
+		t.Fatalf("DeleteUser(last break-glass with 2nd admin) = %v, want ErrLastBreakGlass", err)
 	}
 
 	// Concurrent demote of the last two admins leaves exactly 1 active admin.
@@ -675,14 +695,15 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 		go func(uid int64) {
 			defer wg2.Done()
 			<-start2
-			_, err := d.SetRole(uid, RoleReadOnly)
+			r := RoleReadOnly
+			_, err := d.UpdateUser(uid, &r, nil)
 			switch {
 			case err == nil:
 				okDemote.Add(1)
 			case errors.Is(err, ErrLastAdmin):
 				errLast.Add(1)
 			default:
-				t.Errorf("unexpected SetRole error for %d: %v", uid, err)
+				t.Errorf("unexpected UpdateUser error for %d: %v", uid, err)
 			}
 		}(id)
 	}
@@ -691,22 +712,22 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 	if okDemote.Load() != 1 || errLast.Load() != 1 {
 		t.Fatalf("concurrent demote: ok=%d errLast=%d, want 1 and 1", okDemote.Load(), errLast.Load())
 	}
-	if n, err := d.CountActiveAdmins(); err != nil || n != 1 {
-		t.Fatalf("CountActiveAdmins after concurrent demote = %d, %v; want 1", n, err)
+	if n := countActiveAdmins(); n != 1 {
+		t.Fatalf("active admin count after concurrent demote = %d, want 1", n)
 	}
 
-	// DeleteUserSessions deletes only the target user's session rows.
-	if _, err := d.CreateSession("s-viewer-del", viewer.ID, time.Now().Add(time.Hour), "", ""); err != nil {
+	// RevokeUserSessions revokes only the target user's session rows.
+	if _, err := d.CreateSession("s-viewer-rev", viewer.ID, time.Now().Add(time.Hour), "", ""); err != nil {
 		t.Fatal(err)
 	}
-	nDel, err := d.DeleteUserSessions(viewer.ID)
-	if err != nil || nDel < 1 {
-		t.Fatalf("DeleteUserSessions = %d, %v; want >= 1", nDel, err)
+	nRev, err := d.RevokeUserSessions(viewer.ID)
+	if err != nil || nRev < 1 {
+		t.Fatalf("RevokeUserSessions = %d, %v; want >= 1", nRev, err)
 	}
-	if s, _ := d.GetSession("s-viewer-del"); s != nil {
-		t.Fatalf("deleted session still present: %+v", s)
+	if s, _ := d.GetSession("s-viewer-rev"); s == nil || s.RevokedAt == nil {
+		t.Fatalf("revoked session = %+v, want revoked_at set", s)
 	}
 	if s, _ := d.GetSession("s-admin"); s == nil || !s.Active(time.Now()) {
-		t.Fatalf("admin session affected by DeleteUserSessions(viewer): %+v", s)
+		t.Fatalf("admin session affected by RevokeUserSessions(viewer): %+v", s)
 	}
 }

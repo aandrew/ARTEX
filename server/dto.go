@@ -580,7 +580,7 @@ func activityDTO(a db.Activity) ActivityDTO {
 // match the summary-only /activity and /activity/history endpoints.
 func activityDTOForRole(a db.Activity, role string) ActivityDTO {
 	d := activityDTO(a)
-	if role != RoleAdmin {
+	if role != db.RoleAdmin {
 		d.Detail = ""
 	}
 	return d
