@@ -323,6 +323,68 @@ func (d *DB) GetFindingTraffic(ctx context.Context, findingID int64) (out *Findi
 	return
 }
 
+// PopulateFindingTrafficSummaries loads traffic-binding metadata for findings
+// without taking WithEvidenceTx, opening/decrypting raw heads, or staging blobs.
+// Used by non-zip finding exports (csv, json, md-single).
+func (d *DB) PopulateFindingTrafficSummaries(ctx context.Context, findings []*DBFinding) error {
+	if len(findings) == 0 {
+		return nil
+	}
+	byID := make(map[int64]*DBFinding, len(findings))
+	ids := make([]int64, 0, len(findings))
+	for _, f := range findings {
+		if f == nil {
+			continue
+		}
+		f.TrafficBindings = []FindingTrafficBinding{}
+		f.TrafficCount = 0
+		if _, seen := byID[f.ID]; !seen {
+			byID[f.ID] = f
+			ids = append(ids, f.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	ph := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		ph[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = id
+	}
+	rows, err := d.QueryContext(ctx, `SELECT b.id,b.finding_id,b.snapshot_id,b.role,b.note,b.position,b.created_at,
+		s.id,s.source_traffic_id,s.captured_at,s.url,s.method,s.status,s.content_type,s.req_hash,s.resp_hash,s.req_len,s.resp_len,s.created_at,s.rewritten,COALESCE(to_json(s.rewrite_rule_ids),'[]'::json)
+		FROM finding_traffic_bindings b
+		JOIN traffic_evidence_snapshots s ON s.id=b.snapshot_id
+		WHERE b.finding_id IN (`+strings.Join(ph, ",")+`)
+		ORDER BY b.finding_id,b.position,b.id`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b FindingTrafficBinding
+		var ruleIDsRaw []byte
+		if err := rows.Scan(
+			&b.ID, &b.FindingID, &b.SnapshotID, &b.Role, &b.Note, &b.Position, &b.CreatedAt,
+			&b.Snapshot.ID, &b.Snapshot.SourceTrafficID, &b.Snapshot.CapturedAt, &b.Snapshot.URL,
+			&b.Snapshot.Method, &b.Snapshot.Status, &b.Snapshot.ContentType,
+			&b.Snapshot.ReqHash, &b.Snapshot.RespHash, &b.Snapshot.ReqLen, &b.Snapshot.RespLen,
+			&b.Snapshot.CreatedAt, &b.Snapshot.Rewritten, &ruleIDsRaw,
+		); err != nil {
+			return err
+		}
+		if len(ruleIDsRaw) > 0 {
+			_ = json.Unmarshal(ruleIDsRaw, &b.Snapshot.RewriteRuleIDs)
+		}
+		if f, ok := byID[b.FindingID]; ok {
+			f.TrafficBindings = append(f.TrafficBindings, b)
+			f.TrafficCount = len(f.TrafficBindings)
+		}
+	}
+	return rows.Err()
+}
+
 func (d *DB) EditFindingTraffic(ctx context.Context, findingID, bindingID, version int64, role, note *string, remove bool, order []int64) error {
 	if role != nil && !ValidTrafficRole(*role) {
 		return errors.New("invalid traffic role")

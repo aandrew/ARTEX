@@ -26,6 +26,7 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -103,8 +104,10 @@ function cooldownText(secs: number) {
 // the exception is Ollama, a keyless local server that IS callable without a key. The other states come from the pool's breaker
 // records (with polling off no new records appear, so "healthy" = no known failure).
 type Health = { label: string; cls: string; hint?: string };
-function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
-  if (!p.api_key_hint && p.format !== "ollama") {
+function healthOf(p: LLMProfile, m?: LLMPoolMember, isAdmin = true): Health {
+  // For read-only users, the backend redacts api_key_hint; skip the missing-key check
+  // so configured profiles show their actual pool breaker health rather than a false warning.
+  if (isAdmin && !p.api_key_hint && p.format !== "ollama") {
     return {
       label: t("No Key configured"),
       cls: "border-muted-foreground/40 text-muted-foreground",
@@ -137,11 +140,13 @@ function PoolSheet({
   open,
   onOpenChange,
   pool,
+  isAdmin,
   onReload,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   pool: LLMPoolStatus | null;
+  isAdmin: boolean;
   onReload: () => Promise<void>;
 }) {
   const [busy, setBusy] = React.useState(false);
@@ -154,7 +159,7 @@ function PoolSheet({
   }, [open, pool, onReload]);
 
   async function toggle(patch: { llm_pool_enabled?: boolean; llm_pool_bind_fallback?: boolean }) {
-    if (busy) return;
+    if (!isAdmin || busy) return;
     setBusy(true);
     try {
       await api.setSettings(patch);
@@ -172,6 +177,7 @@ function PoolSheet({
   }
 
   async function recover(id?: string) {
+    if (!isAdmin) return;
     try {
       await api.resetLLMPool(id);
       await onReload();
@@ -213,7 +219,7 @@ function PoolSheet({
             </div>
             <Switch
               checked={enabled}
-              disabled={busy}
+              disabled={!isAdmin || busy}
               onCheckedChange={(v) => void toggle({ llm_pool_enabled: v })}
               aria-label={t("LLM pool toggle")}
             />
@@ -232,7 +238,7 @@ function PoolSheet({
                 </div>
                 <Switch
                   checked={pool?.bind_fallback ?? false}
-                  disabled={busy}
+                  disabled={!isAdmin || busy}
                   onCheckedChange={(v) => void toggle({ llm_pool_bind_fallback: v })}
                   aria-label={t("Bound-config failure fallback toggle")}
                 />
@@ -243,7 +249,7 @@ function PoolSheet({
               <div className="grid gap-2">
                 <div className="flex items-center justify-between">
                   <Label className="text-sm">{t("Pool order")}</Label>
-                  {tripped.length > 0 && (
+                  {isAdmin && tripped.length > 0 && (
                     <Button size="sm" variant="ghost" onClick={() => void recover()}>
                       <RotateCcwIcon /> {t("Recover all")}
                     </Button>
@@ -291,7 +297,7 @@ function PoolSheet({
                               {t("{count} consecutive failures", { count: m.fails })}
                             </span>
                           )}
-                          {m.state !== "ok" && (
+                          {isAdmin && m.state !== "ok" && (
                             <Button
                               size="icon"
                               variant="ghost"
@@ -1132,13 +1138,20 @@ function ProfileSheet({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function LLMPage() {
+  const isAdmin = useIsAdmin();
   const [tab, setTab] = useQueryState("tab", "profiles", ["profiles", "retry"]);
   const [state, dispatch] = React.useReducer(llmPageReducer, initialLLMPageState);
   const { profiles, pool } = state.data;
   const { poolOpen } = state;
   // The drawer's open flag and its content are stored separately (see LLMProfileEditor). editing = null means create.
   const { open: editOpen, profile: editing } = state.editor;
-  const openEditor = React.useCallback((p: LLMProfile | null) => dispatch({ type: "editorOpened", profile: p }), []);
+  const openEditor = React.useCallback(
+    (p: LLMProfile | null) => {
+      if (!isAdmin) return;
+      dispatch({ type: "editorOpened", profile: p });
+    },
+    [isAdmin],
+  );
   const setEditOpen = React.useCallback((open: boolean) => dispatch({ type: "editorOpenChanged", open }), []);
   const setPoolOpen = React.useCallback((open: boolean) => dispatch({ type: "poolOpenChanged", open }), []);
 
@@ -1171,6 +1184,7 @@ export default function LLMPage() {
   }, [pool]);
 
   async function activate(id: string, name: string) {
+    if (!isAdmin) return;
     try {
       await api.activateLLMProfile(id);
       toast.success(t("Activated: {name}", { name }));
@@ -1181,6 +1195,7 @@ export default function LLMPage() {
   }
 
   async function remove(p: LLMProfile) {
+    if (!isAdmin) return;
     if (p.is_default) {
       toast.error(t("Cannot delete the active profile"));
       return;
@@ -1202,9 +1217,11 @@ export default function LLMPage() {
         <div>
           <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
           <p className="text-muted-foreground text-sm">
-            {t(
-              "Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile.",
-            )}
+            {isAdmin
+              ? t(
+                  "Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile.",
+                )
+              : t("Format / model / rate-limit settings shared by all agents. The starred card is the active profile.")}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1216,9 +1233,11 @@ export default function LLMPage() {
               </Badge>
             )}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
-            <PlusIcon /> {t("Create")}
-          </Button>
+          {isAdmin && (
+            <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
+              <PlusIcon /> {t("Create")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1231,22 +1250,27 @@ export default function LLMPage() {
         <TabsContent value="profiles" className="mt-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {profiles.map((p) => {
-              const h = healthOf(p, health.get(p.id));
+              const h = healthOf(p, health.get(p.id), isAdmin);
               return (
                 // biome-ignore lint/a11y/useSemanticElements: the card contains its own action buttons; a native <button> would nest buttons (invalid HTML)
                 <Card
                   key={p.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openEditor(p)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      openEditor(p);
-                    }
-                  }}
+                  role={isAdmin ? "button" : undefined}
+                  tabIndex={isAdmin ? 0 : undefined}
+                  onClick={isAdmin ? () => openEditor(p) : undefined}
+                  onKeyDown={
+                    isAdmin
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openEditor(p);
+                          }
+                        }
+                      : undefined
+                  }
                   className={cn(
-                    "cursor-pointer gap-0 py-4 outline-none transition-colors hover:border-foreground/30",
+                    "gap-0 py-4 outline-none transition-colors",
+                    isAdmin && "cursor-pointer hover:border-foreground/30",
                     p.is_default && "border-amber-400/50 bg-amber-400/5",
                   )}
                 >
@@ -1293,38 +1317,50 @@ export default function LLMPage() {
                         ))}
                     </div>
 
-                    <div className="mt-1 flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="flex-1"
-                        disabled={p.is_default}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void activate(p.id, p.name);
-                        }}
-                      >
-                        {p.is_default ? t("Active") : t("Set as active")}
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="outline"
-                        aria-label={t("Delete profile")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void remove(p);
-                        }}
-                      >
-                        <Trash2Icon className="text-destructive" />
-                      </Button>
-                    </div>
+                    {isAdmin ? (
+                      <div className="mt-1 flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="flex-1"
+                          disabled={p.is_default}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void activate(p.id, p.name);
+                          }}
+                        >
+                          {p.is_default ? t("Active") : t("Set as active")}
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          aria-label={t("Delete profile")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void remove(p);
+                          }}
+                        >
+                          <Trash2Icon className="text-destructive" />
+                        </Button>
+                      </div>
+                    ) : (
+                      p.is_default && (
+                        <div className="mt-1 pl-6">
+                          <Badge variant="outline" className="border-amber-400/50 text-amber-500">
+                            {t("Active")}
+                          </Badge>
+                        </div>
+                      )
+                    )}
                   </CardContent>
                 </Card>
               );
             })}
             {profiles.length === 0 && (
               <div className="col-span-full rounded-lg border border-dashed p-10 text-center text-muted-foreground text-sm">
-                {t('No model profiles yet — click "Create" in the top right to add the first one.')}
+                {isAdmin
+                  ? t('No model profiles yet — click "Create" in the top right to add the first one.')
+                  : t("No profiles yet")}
               </div>
             )}
           </div>
@@ -1335,8 +1371,10 @@ export default function LLMPage() {
         </TabsContent>
       </Tabs>
 
-      <ProfileSheet profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
-      <PoolSheet open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
+      {isAdmin && (
+        <ProfileSheet profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
+      )}
+      <PoolSheet open={poolOpen} onOpenChange={setPoolOpen} pool={pool} isAdmin={isAdmin} onReload={loadPool} />
     </div>
   );
 }

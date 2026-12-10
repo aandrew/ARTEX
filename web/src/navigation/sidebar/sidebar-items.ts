@@ -75,7 +75,7 @@ export const sidebarItems: NavGroup[] = [
     label: t("Overview"),
     items: [
       { id: "dashboard", title: t("Dashboard"), url: "/dashboard", icon: LayoutDashboard },
-      { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare, adminOnly: true },
+      { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
     ],
   },
   {
@@ -103,24 +103,23 @@ export const sidebarItems: NavGroup[] = [
     id: 4,
     label: t("AI & Tools"),
     items: [
-      { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain, adminOnly: true },
-      { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot, adminOnly: true },
-      { id: "skills", title: t("Skill"), url: "/system/skills", icon: Sparkles, adminOnly: true },
-      { id: "tools", title: t("Tools"), url: "/system/tools", icon: Wrench, adminOnly: true },
-      { id: "mcp", title: t("MCP"), url: "/system/mcp", icon: Plug, adminOnly: true },
+      { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain },
+      { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot },
+      { id: "skills", title: t("Skill"), url: "/system/skills", icon: Sparkles },
+      { id: "tools", title: t("Tools"), url: "/system/tools", icon: Wrench },
+      { id: "mcp", title: t("MCP"), url: "/system/mcp", icon: Plug },
     ],
   },
   {
     id: 5,
     label: t("Guardrails"),
     items: [
-      { id: "intercept", title: t("Interception Rules"), url: "/system/intercept", icon: ShieldAlert, adminOnly: true },
+      { id: "intercept", title: t("Interception Rules"), url: "/system/intercept", icon: ShieldAlert },
       {
         id: "asset-intercept",
         title: t("Asset Interception"),
         url: "/system/intercept/assets",
         icon: Ban,
-        adminOnly: true,
       },
       {
         id: "approvals",
@@ -135,11 +134,11 @@ export const sidebarItems: NavGroup[] = [
     id: 6,
     label: t("Administration"),
     items: [
-      { id: "users", title: t("Users"), url: "/system/users", icon: Users, adminOnly: true },
-      { id: "notify", title: t("Notifications"), url: "/system/notify", icon: BellRing, adminOnly: true },
+      { id: "users", title: t("Users"), url: "/system/users", icon: Users },
+      { id: "notify", title: t("Notifications"), url: "/system/notify", icon: BellRing },
       { id: "chat-bridge", title: t("Chat bot"), url: "/system/chat-bridge", icon: Send, adminOnly: true },
       { id: "logs", title: t("Logs"), url: "/system/logs", icon: ScrollText, adminOnly: true },
-      { id: "settings", title: t("System Settings"), url: "/system/settings", icon: Settings2, adminOnly: true },
+      { id: "settings", title: t("System Settings"), url: "/system/settings", icon: Settings2 },
     ],
   },
 ];
@@ -170,6 +169,18 @@ const READONLY_ALLOWED_PREFIXES: readonly string[] = visibleSidebarItems("readon
   group.items.flatMap((item) => (item.subItems ? item.subItems.map((sub) => sub.url) : [item.url])),
 );
 
+// Explicit admin-only prefixes (checked before allowed prefixes so a nested
+// admin-only route like /system/intercept/approvals is not opened by a parent
+// prefix like /system/intercept).
+const ADMIN_ONLY_PREFIXES: readonly string[] = sidebarItems.flatMap((group) =>
+  group.items.flatMap((item) => {
+    if (item.subItems) {
+      return item.subItems.filter((sub) => item.adminOnly || sub.adminOnly).map((sub) => sub.url);
+    }
+    return item.adminOnly ? [item.url] : [];
+  }),
+);
+
 export function isPathAllowedForRole(pathname: string, role: UserRole): boolean {
   if (role === "admin") return true;
   const decoded = (() => {
@@ -180,5 +191,8 @@ export function isPathAllowedForRole(pathname: string, role: UserRole): boolean 
     }
   })();
   const normalized = decoded.replace(/\/+$/, "");
+  if (ADMIN_ONLY_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`))) {
+    return false;
+  }
   return READONLY_ALLOWED_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`));
 }

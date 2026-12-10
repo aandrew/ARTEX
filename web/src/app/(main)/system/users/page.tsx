@@ -66,7 +66,7 @@ function fmtDate(iso: string): string {
 }
 
 export default function UsersPage() {
-  const { user: currentUser } = useCurrentUser();
+  const { user: currentUser, isAdmin } = useCurrentUser();
   const [users, setUsers] = React.useState<UserAccount[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [busyId, setBusyId] = React.useState<number | null>(null);
@@ -106,6 +106,7 @@ export default function UsersPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (!isAdmin) return;
     const trimmed = createUsername.trim();
     if (!trimmed) {
       toast.error(t("Please enter a username"));
@@ -136,7 +137,7 @@ export default function UsersPage() {
   }
 
   async function handleRoleChange(target: UserAccount, nextRole: UserRole) {
-    if (nextRole === target.role) return;
+    if (!isAdmin || nextRole === target.role) return;
     setBusyId(target.id);
     try {
       const updated = await api.updateUser(target.id, { role: nextRole });
@@ -155,6 +156,7 @@ export default function UsersPage() {
   }
 
   async function handleToggleDisabled(target: UserAccount, disabled: boolean) {
+    if (!isAdmin) return;
     setBusyId(target.id);
     try {
       const updated = await api.updateUser(target.id, { disabled });
@@ -173,7 +175,7 @@ export default function UsersPage() {
 
   async function handleResetPassword(e: React.FormEvent) {
     e.preventDefault();
-    if (!resetTarget) return;
+    if (!isAdmin || !resetTarget) return;
     if (resetPassword.length < 12) {
       toast.error(t("Password must be at least 12 characters"));
       return;
@@ -197,7 +199,7 @@ export default function UsersPage() {
   }
 
   async function handleDelete() {
-    if (!deleteTarget) return;
+    if (!isAdmin || !deleteTarget) return;
     setDeleting(true);
     try {
       await api.deleteUser(deleteTarget.id);
@@ -223,10 +225,12 @@ export default function UsersPage() {
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
             {t("Refresh")}
           </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <PlusIcon data-icon="inline-start" />
-            {t("Create user")}
-          </Button>
+          {isAdmin && (
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <PlusIcon data-icon="inline-start" />
+              {t("Create user")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -251,7 +255,7 @@ export default function UsersPage() {
                   <TableHead className="w-40">{t("Role")}</TableHead>
                   <TableHead className="w-44">{t("Status")}</TableHead>
                   <TableHead className="w-48">{t("Created at")}</TableHead>
-                  <TableHead className="w-48 text-right">{t("Actions")}</TableHead>
+                  {isAdmin && <TableHead className="w-48 text-right">{t("Actions")}</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -267,7 +271,11 @@ export default function UsersPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {isSelf ? (
+                        {!isAdmin ? (
+                          <Badge variant={account.role === "admin" ? "default" : "outline"}>
+                            {account.role === "admin" ? t("Admin") : t("Read-only")}
+                          </Badge>
+                        ) : isSelf ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <span className="inline-flex">
@@ -296,12 +304,14 @@ export default function UsersPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
-                          <Switch
-                            checked={!account.disabled}
-                            disabled={isSelf || rowBusy}
-                            aria-label={t("Toggle active status for {username}", { username: account.username })}
-                            onCheckedChange={(checked) => void handleToggleDisabled(account, !checked)}
-                          />
+                          {isAdmin && (
+                            <Switch
+                              checked={!account.disabled}
+                              disabled={isSelf || rowBusy}
+                              aria-label={t("Toggle active status for {username}", { username: account.username })}
+                              onCheckedChange={(checked) => void handleToggleDisabled(account, !checked)}
+                            />
+                          )}
                           <Badge variant={account.disabled ? "destructive" : "outline"}>
                             {account.disabled ? t("Disabled") : t("Active")}
                           </Badge>
@@ -310,58 +320,60 @@ export default function UsersPage() {
                       <TableCell className="text-muted-foreground text-xs tabular-nums">
                         {fmtDate(account.created_at)}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={rowBusy}
-                            onClick={() => {
-                              setResetTarget(account);
-                              setResetPassword("");
-                              setResetConfirm("");
-                            }}
-                          >
-                            <KeyRoundIcon className="size-3.5" />
-                            {t("Reset password")}
-                          </Button>
-                          {isSelf ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span className="inline-flex">
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="size-7 text-muted-foreground"
-                                    disabled
-                                    aria-label={t("Delete account {username}", { username: account.username })}
-                                  >
-                                    <Trash2Icon className="size-3.5" />
-                                  </Button>
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent>{t("You cannot modify or delete your own account.")}</TooltipContent>
-                            </Tooltip>
-                          ) : (
+                      {isAdmin && (
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1">
                             <Button
-                              size="icon"
+                              size="sm"
                               variant="ghost"
-                              className="size-7 text-muted-foreground hover:text-destructive"
                               disabled={rowBusy}
-                              onClick={() => setDeleteTarget(account)}
-                              aria-label={t("Delete account {username}", { username: account.username })}
+                              onClick={() => {
+                                setResetTarget(account);
+                                setResetPassword("");
+                                setResetConfirm("");
+                              }}
                             >
-                              <Trash2Icon className="size-3.5" />
+                              <KeyRoundIcon className="size-3.5" />
+                              {t("Reset password")}
                             </Button>
-                          )}
-                        </div>
-                      </TableCell>
+                            {isSelf ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="inline-flex">
+                                    <Button
+                                      size="icon"
+                                      variant="ghost"
+                                      className="size-7 text-muted-foreground"
+                                      disabled
+                                      aria-label={t("Delete account {username}", { username: account.username })}
+                                    >
+                                      <Trash2Icon className="size-3.5" />
+                                    </Button>
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>{t("You cannot modify or delete your own account.")}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="size-7 text-muted-foreground hover:text-destructive"
+                                disabled={rowBusy}
+                                onClick={() => setDeleteTarget(account)}
+                                aria-label={t("Delete account {username}", { username: account.username })}
+                              >
+                                <Trash2Icon className="size-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })}
                 {users.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} className="py-10 text-center text-muted-foreground text-sm">
+                    <TableCell colSpan={isAdmin ? 5 : 4} className="py-10 text-center text-muted-foreground text-sm">
                       {t("No users found.")}
                     </TableCell>
                   </TableRow>
@@ -373,170 +385,178 @@ export default function UsersPage() {
       </Card>
 
       {/* Create user dialog */}
-      <Dialog
-        open={createOpen}
-        onOpenChange={(open) => {
-          if (creating) return;
-          setCreateOpen(open);
-          if (!open) {
-            setCreateUsername("");
-            setCreatePassword("");
-            setCreateRole("readonly");
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <form onSubmit={(e) => void handleCreate(e)}>
-            <DialogHeader>
-              <DialogTitle>{t("Create user")}</DialogTitle>
-              <DialogDescription>
-                {t("Create a new local account with a temporary password and role.")}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col gap-3 py-4">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="create-username">{t("Username")}</Label>
-                <Input
-                  id="create-username"
-                  value={createUsername}
-                  disabled={creating}
-                  onChange={(e) => setCreateUsername(e.target.value)}
-                  placeholder={t("Enter a username")}
-                  autoComplete="off"
-                />
+      {isAdmin && (
+        <Dialog
+          open={createOpen}
+          onOpenChange={(open) => {
+            if (creating) return;
+            setCreateOpen(open);
+            if (!open) {
+              setCreateUsername("");
+              setCreatePassword("");
+              setCreateRole("readonly");
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <form onSubmit={(e) => void handleCreate(e)}>
+              <DialogHeader>
+                <DialogTitle>{t("Create user")}</DialogTitle>
+                <DialogDescription>
+                  {t("Create a new local account with a temporary password and role.")}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col gap-3 py-4">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="create-username">{t("Username")}</Label>
+                  <Input
+                    id="create-username"
+                    value={createUsername}
+                    disabled={creating}
+                    onChange={(e) => setCreateUsername(e.target.value)}
+                    placeholder={t("Enter a username")}
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="create-password">{t("Temporary password")}</Label>
+                  <Input
+                    id="create-password"
+                    type="password"
+                    value={createPassword}
+                    disabled={creating}
+                    onChange={(e) => setCreatePassword(e.target.value)}
+                    placeholder={t("At least 12 characters")}
+                    autoComplete="new-password"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="create-role">{t("Role")}</Label>
+                  <Select
+                    value={createRole}
+                    disabled={creating}
+                    onValueChange={(value) => setCreateRole(value as UserRole)}
+                  >
+                    <SelectTrigger id="create-role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="readonly">{t("Read-only")}</SelectItem>
+                      <SelectItem value="admin">{t("Admin")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="create-password">{t("Temporary password")}</Label>
-                <Input
-                  id="create-password"
-                  type="password"
-                  value={createPassword}
-                  disabled={creating}
-                  onChange={(e) => setCreatePassword(e.target.value)}
-                  placeholder={t("At least 12 characters")}
-                  autoComplete="new-password"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="create-role">{t("Role")}</Label>
-                <Select
-                  value={createRole}
-                  disabled={creating}
-                  onValueChange={(value) => setCreateRole(value as UserRole)}
-                >
-                  <SelectTrigger id="create-role">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="readonly">{t("Read-only")}</SelectItem>
-                    <SelectItem value="admin">{t("Admin")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={creating} onClick={() => setCreateOpen(false)}>
-                {t("Cancel")}
-              </Button>
-              <Button type="submit" disabled={creating || !createUsername.trim() || !createPassword}>
-                {creating && <Spinner data-icon="inline-start" />}
-                {t("Create user")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+              <DialogFooter>
+                <Button type="button" variant="outline" disabled={creating} onClick={() => setCreateOpen(false)}>
+                  {t("Cancel")}
+                </Button>
+                <Button type="submit" disabled={creating || !createUsername.trim() || !createPassword}>
+                  {creating && <Spinner data-icon="inline-start" />}
+                  {t("Create user")}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Reset password dialog */}
-      <Dialog
-        open={resetTarget !== null}
-        onOpenChange={(open) => {
-          if (!open && !resetting) {
-            setResetTarget(null);
-            setResetPassword("");
-            setResetConfirm("");
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <form onSubmit={(e) => void handleResetPassword(e)}>
-            <DialogHeader>
-              <DialogTitle>{t("Reset password")}</DialogTitle>
-              <DialogDescription>
-                {t("Set a new password for {username}. All active sessions for this user will be signed out.", {
-                  username: resetTarget?.username ?? "",
-                })}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col gap-3 py-4">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="reset-password">{t("New password")}</Label>
-                <Input
-                  id="reset-password"
-                  type="password"
-                  value={resetPassword}
-                  disabled={resetting}
-                  onChange={(e) => setResetPassword(e.target.value)}
-                  placeholder={t("At least 12 characters")}
-                  autoComplete="new-password"
-                />
+      {isAdmin && (
+        <Dialog
+          open={resetTarget !== null}
+          onOpenChange={(open) => {
+            if (!open && !resetting) {
+              setResetTarget(null);
+              setResetPassword("");
+              setResetConfirm("");
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <form onSubmit={(e) => void handleResetPassword(e)}>
+              <DialogHeader>
+                <DialogTitle>{t("Reset password")}</DialogTitle>
+                <DialogDescription>
+                  {t("Set a new password for {username}. All active sessions for this user will be signed out.", {
+                    username: resetTarget?.username ?? "",
+                  })}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col gap-3 py-4">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="reset-password">{t("New password")}</Label>
+                  <Input
+                    id="reset-password"
+                    type="password"
+                    value={resetPassword}
+                    disabled={resetting}
+                    onChange={(e) => setResetPassword(e.target.value)}
+                    placeholder={t("At least 12 characters")}
+                    autoComplete="new-password"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="reset-confirm">{t("Confirm new password")}</Label>
+                  <Input
+                    id="reset-confirm"
+                    type="password"
+                    value={resetConfirm}
+                    disabled={resetting}
+                    onChange={(e) => setResetConfirm(e.target.value)}
+                    placeholder={t("Enter the password again")}
+                    autoComplete="new-password"
+                  />
+                </div>
               </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="reset-confirm">{t("Confirm new password")}</Label>
-                <Input
-                  id="reset-confirm"
-                  type="password"
-                  value={resetConfirm}
-                  disabled={resetting}
-                  onChange={(e) => setResetConfirm(e.target.value)}
-                  placeholder={t("Enter the password again")}
-                  autoComplete="new-password"
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={resetting} onClick={() => setResetTarget(null)}>
-                {t("Cancel")}
-              </Button>
-              <Button type="submit" disabled={resetting || !resetPassword || !resetConfirm}>
-                {resetting && <Spinner data-icon="inline-start" />}
-                {t("Reset password")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+              <DialogFooter>
+                <Button type="button" variant="outline" disabled={resetting} onClick={() => setResetTarget(null)}>
+                  {t("Cancel")}
+                </Button>
+                <Button type="submit" disabled={resetting || !resetPassword || !resetConfirm}>
+                  {resetting && <Spinner data-icon="inline-start" />}
+                  {t("Reset password")}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Delete user confirm dialog */}
-      <AlertDialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open && !deleting) setDeleteTarget(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Delete account {username}?", { username: deleteTarget?.username ?? "" })}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("This permanently deletes the account and immediately revokes all of its active sessions.")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={deleting}
-              onClick={(e) => {
-                e.preventDefault();
-                void handleDelete();
-              }}
-            >
-              {deleting && <Spinner data-icon="inline-start" />}
-              {t("Delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {isAdmin && (
+        <AlertDialog
+          open={deleteTarget !== null}
+          onOpenChange={(open) => {
+            if (!open && !deleting) setDeleteTarget(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {t("Delete account {username}?", { username: deleteTarget?.username ?? "" })}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("This permanently deletes the account and immediately revokes all of its active sessions.")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={deleting}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void handleDelete();
+                }}
+              >
+                {deleting && <Spinner data-icon="inline-start" />}
+                {t("Delete")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   );
 }

@@ -39,17 +39,30 @@ var wantPublicRoutes = []string{
 // classification for readonly users: adding a route to perm.ReadOnly requires
 // explicitly adding it here.
 var wantReadOnlyRoutes = []string{
+	"GET /api/agents",
+	"GET /api/agents/{key}",
+	"GET /api/agents/{key}/prompts",
+	"GET /api/agents/{key}/triggers",
+	"GET /api/agents/{key}/variables",
+	"GET /api/agents/{key}/visibility",
+	"GET /api/asset-intercept/rules",
 	"GET /api/assets",
 	"GET /api/assets/counts",
 	"GET /api/auth/me",
+	"GET /api/chat/mentions",
 	"GET /api/commands/stats",
 	"GET /api/companies",
 	"GET /api/companies/{id}",
+	"GET /api/conversations",
+	"GET /api/conversations/{id}/messages",
+	"GET /api/conversations/{id}/messages/{seq}",
 	"GET /api/exploration/activity",
 	"GET /api/exploration/activity/history",
 	"GET /api/exploration/activity/stream",
+	"GET /api/exploration/activity/{seq}",
 	"GET /api/exploration/findings",
 	"GET /api/exploration/findings/asset-tree",
+	"GET /api/exploration/findings/export",
 	"GET /api/exploration/findings/groups",
 	"GET /api/exploration/findings/retests/active",
 	"GET /api/exploration/findings/stats",
@@ -63,10 +76,39 @@ var wantReadOnlyRoutes = []string{
 	"GET /api/exploration/main-sessions",
 	"GET /api/exploration/nodes",
 	"GET /api/exploration/tokens",
+	"GET /api/intercept/history",
+	"GET /api/intercept/history/{id}/execution",
+	"GET /api/intercept/judge",
+	"GET /api/intercept/judge/usage",
+	"GET /api/intercept/pending",
+	"GET /api/intercept/pending/{id}",
+	"GET /api/intercept/rules",
+	"GET /api/intercept/task/{taskID}",
+	"GET /api/intercept/task/{taskID}/pending-summary",
+	"GET /api/intercept/tool-config",
+	"GET /api/llm",
+	"GET /api/llm/context/summary",
+	"GET /api/llm/pool",
+	"GET /api/llm/profiles",
+	"GET /api/llm/records",
 	"GET /api/llm/records/by-model",
+	"GET /api/llm/records/tasks",
+	"GET /api/llm/retry-policy",
+	"GET /api/mcp",
+	"GET /api/mcp/{id}/tools",
+	"GET /api/notify/meta",
+	"GET /api/proxy-pool",
 	"GET /api/report",
+	"GET /api/settings",
+	"GET /api/settings/noise",
 	"GET /api/skill-gaps",
+	"GET /api/skills",
+	"GET /api/skills/missing",
+	"GET /api/skills/{name}/files",
+	"GET /api/skills/{name}/usage",
 	"GET /api/stats",
+	"GET /api/target-gate/exemptions/history",
+	"GET /api/target-gate/posture",
 	"GET /api/task-archives",
 	"GET /api/task-archives/{id}",
 	"GET /api/task-categories",
@@ -74,11 +116,14 @@ var wantReadOnlyRoutes = []string{
 	"GET /api/tasks",
 	"GET /api/tasks/{id}",
 	"GET /api/tasks/{id}/asset-refs",
+	"GET /api/tasks/{id}/chat/status",
 	"GET /api/tasks/{id}/constraints",
 	"GET /api/tasks/{id}/coverage",
 	"GET /api/tasks/{id}/coverage-graph",
+	"GET /api/tasks/{id}/egress",
 	"GET /api/tasks/{id}/goals",
 	"GET /api/tasks/{id}/intent-assets",
+	"GET /api/tasks/{id}/intercept-rules",
 	"GET /api/tasks/{id}/lessons",
 	"GET /api/tasks/{id}/llm/resolution",
 	"GET /api/tasks/{id}/outcome",
@@ -86,6 +131,12 @@ var wantReadOnlyRoutes = []string{
 	"GET /api/tokens/conversations",
 	"GET /api/tokens/daily",
 	"GET /api/tokens/usage",
+	"GET /api/tools",
+	"GET /api/traffic",
+	"GET /api/traffic/hosts",
+	"GET /api/users",
+	"GET /api/visibility/skill/{name}",
+	"GET /api/visibility/{kind}/{id}",
 }
 
 // Every API route is registered with a permission, and the public ones are
@@ -610,79 +661,33 @@ func TestReadOnlyDeniedOnAllSensitiveGETExceptions(t *testing.T) {
 		"/api/workspace/list",
 		"/api/workspace/read",
 		"/api/workspace/download",
-		// Raw traffic, HAR, rewrite rules, tamper hooks, proxy pool
-		"/api/traffic",
-		"/api/traffic/hosts",
+		// Raw traffic, HAR, rewrite rules, tamper hooks
 		"/api/traffic/exchange",
 		"/api/traffic/stream",
 		"/api/traffic/blob",
 		"/api/traffic/export/har",
 		"/api/traffic/rewrite-rules",
-		"/api/proxy-pool",
 		"/api/traffic/hooks",
 		"/api/traffic/hooks/1/versions",
-		// Finding raw traffic evidence & export, audit, activity detail
+		// Finding raw traffic evidence & audit
 		"/api/exploration/findings/1/traffic/1",
 		"/api/exploration/findings/1/traffic/1/body",
-		"/api/exploration/findings/export",
 		"/api/audit",
-		"/api/exploration/activity/1",
 		// LLM wire records & raw commands
-		"/api/llm/records",
 		"/api/llm/records/1",
-		"/api/llm/context/summary",
-		"/api/llm/records/tasks",
 		"/api/commands",
-		// Tools, MCP, skills
-		"/api/tools",
-		"/api/mcp",
-		"/api/mcp/1/tools",
-		"/api/skills",
-		"/api/skills/missing",
-		"/api/skills/foo/usage",
-		"/api/skills/foo/files",
+		// Raw skill files
 		"/api/skills/foo/files/a.py",
-		// Task credentials, intercept rules, target pins, egress audit
+		// Task credentials & Phase 3 target pins
 		"/api/tasks/1/credentials",
-		"/api/tasks/1/intercept-rules",
 		"/api/tasks/1/target-pins",
-		"/api/tasks/1/egress",
-		// Settings, notify, chat-bridges, LLM config/profiles
-		"/api/settings",
-		"/api/settings/noise",
-		"/api/notify/meta",
+		// Phase 3 notify & chat-bridges
 		"/api/notify/channels",
 		"/api/notify/deliveries",
 		"/api/chat-bridges",
-		"/api/llm",
-		"/api/llm/profiles",
-		"/api/llm/retry-policy",
-		"/api/llm/pool",
-		// Agents, prompts, triggers, visibility
-		"/api/agents",
-		"/api/agents/main",
-		"/api/agents/main/triggers",
-		"/api/agents/main/prompts",
-		"/api/agents/main/variables",
-		"/api/agents/main/visibility",
-		"/api/visibility/mcp/1",
-		"/api/visibility/skill/foo",
-		// Interception, approvals, target-gate, judge
-		"/api/intercept/rules",
-		"/api/asset-intercept/rules",
-		"/api/intercept/pending",
-		"/api/intercept/pending/1",
-		"/api/intercept/history",
+		// Intercept full detail & Phase 3 target-gate exemptions
 		"/api/intercept/history/1",
-		"/api/intercept/history/1/execution",
-		"/api/intercept/task/1",
-		"/api/intercept/task/1/pending-summary",
-		"/api/intercept/tool-config",
-		"/api/intercept/judge",
-		"/api/intercept/judge/usage",
 		"/api/target-gate/exemptions",
-		"/api/target-gate/exemptions/history",
-		"/api/target-gate/posture",
 		// Logs (including SSE)
 		"/api/logs",
 		"/api/logs/history",
@@ -690,19 +695,12 @@ func TestReadOnlyDeniedOnAllSensitiveGETExceptions(t *testing.T) {
 		// Shared browser (including SSE)
 		"/api/browser/status",
 		"/api/browser/stream",
-		// Chat, conversations, side-questions (including SSE)
-		"/api/chat/mentions",
-		"/api/tasks/1/chat/status",
-		"/api/conversations",
-		"/api/conversations/1/messages",
-		"/api/conversations/1/messages/1",
+		// Phase 3 conversation target pins & side-questions (including SSE)
 		"/api/conversations/1/target-pins",
 		"/api/conversations/1/side-questions",
 		"/api/tasks/1/chat/side-questions",
 		"/api/tasks/1/intents/1/side-questions",
 		"/api/side-questions/req1/events",
-		// User management
-		"/api/users",
 	}
 
 	if len(sensitiveGETs) == 0 {
@@ -911,6 +909,42 @@ func TestRoleMatrixAndStreaming(t *testing.T) {
 			"/api/commands/stats",
 			fmt.Sprintf("/api/llm/records/by-model?task=%s", task.ID),
 			fmt.Sprintf("/api/report?task=%s", task.ID),
+			"/api/users",
+			"/api/settings",
+			"/api/settings/noise",
+			"/api/proxy-pool",
+			"/api/intercept/rules",
+			"/api/asset-intercept/rules",
+			"/api/intercept/pending",
+			"/api/intercept/history",
+			"/api/intercept/tool-config",
+			"/api/intercept/judge",
+			"/api/intercept/judge/usage",
+			"/api/target-gate/exemptions/history",
+			"/api/target-gate/posture",
+			fmt.Sprintf("/api/tasks/%s/egress", task.ID),
+			fmt.Sprintf("/api/tasks/%s/intercept-rules", task.ID),
+			fmt.Sprintf("/api/tasks/%s/chat/status", task.ID),
+			fmt.Sprintf("/api/intercept/task/%s", task.ID),
+			fmt.Sprintf("/api/intercept/task/%s/pending-summary", task.ID),
+			fmt.Sprintf("/api/exploration/activity/1?task=%s", task.ID),
+			"/api/agents",
+			"/api/conversations",
+			"/api/chat/mentions",
+			"/api/llm",
+			"/api/llm/profiles",
+			"/api/llm/pool",
+			"/api/llm/retry-policy",
+			"/api/llm/records",
+			"/api/llm/records/tasks",
+			"/api/llm/context/summary",
+			"/api/mcp",
+			"/api/tools",
+			"/api/skills",
+			"/api/skills/missing",
+			"/api/notify/meta",
+			"/api/traffic",
+			"/api/traffic/hosts",
 		}
 
 		for _, path := range safeReads {
@@ -924,14 +958,17 @@ func TestRoleMatrixAndStreaming(t *testing.T) {
 
 		// Admin still passes on sensitive GETs where readonly is denied with 403.
 		adminOnlyChecks := []string{
-			"/api/users",
-			"/api/settings",
-			"/api/proxy-pool",
-			"/api/intercept/rules",
-			"/api/target-gate/posture",
-			fmt.Sprintf("/api/tasks/%s/egress", task.ID),
-			fmt.Sprintf("/api/intercept/task/%s/pending-summary", task.ID),
-			fmt.Sprintf("/api/exploration/activity/1?task=%s", task.ID),
+			"/api/logs",
+			"/api/logs/history",
+			"/api/audit",
+			"/api/commands",
+			"/api/chat-bridges",
+			"/api/notify/channels",
+			"/api/notify/deliveries",
+			"/api/target-gate/exemptions",
+			"/api/traffic/rewrite-rules",
+			fmt.Sprintf("/api/tasks/%s/credentials", task.ID),
+			fmt.Sprintf("/api/tasks/%s/target-pins", task.ID),
 		}
 		for _, path := range adminOnlyChecks {
 			assertAdminForbidden(t, "readonly GET "+path, doAuthedJSON(t, h, "GET", path, roTok, ""))
@@ -952,7 +989,7 @@ func TestRoleMatrixAndStreaming(t *testing.T) {
 		}
 	})
 
-	t.Run("StreamActivityStripsDetailForReadOnly", func(t *testing.T) {
+	t.Run("StreamActivityAndDetailDeliverFullDetailForReadOnly", func(t *testing.T) {
 		ts := httptest.NewServer(h)
 		defer ts.Close()
 
@@ -992,14 +1029,14 @@ func TestRoleMatrixAndStreaming(t *testing.T) {
 
 		time.Sleep(50 * time.Millisecond)
 
-		const secretDetail = "RAW_TOOL_OUTPUT_SECRET_COOKIE=abc123xyz"
+		const fullDetail = "RAW_TOOL_OUTPUT_FULL_DETAIL_abc123xyz"
 		s.engine.Broadcaster().Publish(task.ID, db.Activity{
 			ID:      900001,
 			Worker:  "worker-1",
 			Kind:    "tool_result",
 			Tool:    "bash",
 			Summary: "command completed",
-			Detail:  secretDetail,
+			Detail:  fullDetail,
 		})
 
 		roData := readNextSSEDataLine(t, roResp.Body, 3*time.Second)
@@ -1010,8 +1047,8 @@ func TestRoleMatrixAndStreaming(t *testing.T) {
 		if roDTO.Summary != "command completed" {
 			t.Errorf("readonly SSE summary=%q, want %q", roDTO.Summary, "command completed")
 		}
-		if roDTO.Detail != "" {
-			t.Errorf("readonly SSE leaked Detail=%q, want empty", roDTO.Detail)
+		if roDTO.Detail != fullDetail {
+			t.Errorf("readonly SSE Detail=%q, want %q", roDTO.Detail, fullDetail)
 		}
 
 		adminData := readNextSSEDataLine(t, adminResp.Body, 3*time.Second)
@@ -1019,8 +1056,37 @@ func TestRoleMatrixAndStreaming(t *testing.T) {
 		if err := json.Unmarshal([]byte(adminData), &adminDTO); err != nil {
 			t.Fatalf("unmarshal admin SSE data: %v (raw=%s)", err, adminData)
 		}
-		if adminDTO.Detail != secretDetail {
-			t.Errorf("admin SSE Detail=%q, want %q", adminDTO.Detail, secretDetail)
+		if adminDTO.Detail != fullDetail {
+			t.Errorf("admin SSE Detail=%q, want %q", adminDTO.Detail, fullDetail)
+		}
+
+		// Also verify GET /api/exploration/activity/{seq} returns full untruncated
+		// detail to read-only for every activity kind (Decision 3).
+		for _, kind := range []string{"text", "result", "tool_use", "tool_result", "thinking", "user"} {
+			want := fmt.Sprintf("full untruncated detail for kind=%s", kind)
+			seq, err := task.Store.AppendActivity(db.Activity{
+				Worker:  "worker-1",
+				Kind:    kind,
+				Tool:    "bash",
+				Summary: "summary-" + kind,
+				Detail:  want,
+			})
+			if err != nil {
+				t.Fatalf("append activity kind=%s: %v", kind, err)
+			}
+			w := doAuthedJSON(t, h, "GET", fmt.Sprintf("/api/exploration/activity/%d?task=%s", seq, task.ID), roTok, "")
+			if w.Code != http.StatusOK {
+				t.Fatalf("readonly activity detail kind=%s: status=%d body=%s", kind, w.Code, w.Body.String())
+			}
+			var resp struct {
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal activity detail kind=%s: %v", kind, err)
+			}
+			if resp.Detail != want {
+				t.Errorf("readonly activity detail kind=%s: got %q, want %q", kind, resp.Detail, want)
+			}
 		}
 	})
 

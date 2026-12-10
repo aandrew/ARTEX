@@ -35,6 +35,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Agent, AgentTrigger, Tool } from "@/lib/types";
@@ -53,6 +54,7 @@ const TRAFFIC_TOOL_KEYS = new Set(["traffic_search", "traffic_get"]);
 // drawer (and reused full-page for deep links). Tabs: Config & Prompt / MCP / Skill /
 // Tools. Config + prompt save as before; visibility + tool bindings toggle live.
 export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?: () => void }) {
+  const isAdmin = useIsAdmin();
   const [state, dispatch] = React.useReducer(agentEditorReducer, initialAgentEditorState);
   const { detail, loaded, versions, variables, llmProfiles } = state.agent;
   const {
@@ -114,6 +116,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }, [reload]);
 
   async function doPreview() {
+    if (!isAdmin) return;
     try {
       const r = await api.previewAgentPrompt(agentKey, prompt);
       dispatch({
@@ -125,6 +128,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   async function savePrompt() {
+    if (!isAdmin) return;
     try {
       const r = await api.saveAgentPrompt(agentKey, prompt);
       toast.success(t("Saved as version v{version}", { version: r.version }));
@@ -135,6 +139,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   async function resetPrompt() {
+    if (!isAdmin) return;
     try {
       const r = await api.resetAgentPrompt(agentKey);
       toast.success(t("Restored to built-in default (v{version})", { version: r.version }));
@@ -144,6 +149,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   async function saveWrapup() {
+    if (!isAdmin) return;
     try {
       const turns = Math.max(0, Math.floor(Number(wrapupTurns) || 0));
       await api.saveAgentWrapup(agentKey, wrapup, turns);
@@ -158,6 +164,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   async function resetWrapup() {
+    if (!isAdmin) return;
     try {
       await api.resetAgentWrapup(agentKey);
       toast.success(t("Restored to built-in default"));
@@ -167,6 +174,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   async function saveTaskTimeoutWrapup() {
+    if (!isAdmin) return;
     try {
       const turns = Math.max(0, Math.floor(Number(ttTurns) || 0));
       await api.saveAgentTaskTimeoutWrapup(agentKey, ttWrapup, turns);
@@ -177,6 +185,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   async function resetTaskTimeoutWrapup() {
+    if (!isAdmin) return;
     try {
       await api.resetAgentTaskTimeoutWrapup(agentKey);
       toast.success(t("Restored to built-in default"));
@@ -186,6 +195,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   async function saveConfig() {
+    if (!isAdmin) return;
     try {
       // Only submit the fields this agent actually displays, to avoid overwriting hidden items (such as max_turns for goals) with defaults.
       const patch: Parameters<typeof api.saveAgentConfig>[1] = {
@@ -207,6 +217,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   // applyVis optimistically updates, persists, and toasts success/failure. On
   // failure it reverts to the prior selection so the UI never lies about state.
   async function applyVis(nextMcp: number[], nextSkill: string[], okMsg: string) {
+    if (!isAdmin) return;
     const prevMcp = mcpVisible;
     const prevSkill = skillVisible;
     dispatch({ type: "visibilityChanged", patch: { mcp: nextMcp, skill: nextSkill } });
@@ -220,6 +231,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     }
   }
   function toggleMcp(id: number) {
+    if (!isAdmin) return;
     const on = mcpVisible.includes(id);
     const name = mcp.find((m) => m.id === id)?.name ?? String(id);
     void applyVis(
@@ -229,6 +241,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     );
   }
   function toggleSkill(name: string) {
+    if (!isAdmin) return;
     const on = skillVisible.includes(name);
     void applyVis(
       mcpVisible,
@@ -237,6 +250,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     );
   }
   async function toggleTool(tool: Tool) {
+    if (!isAdmin) return;
     const on = tool.agents.includes(agentKey);
     const nextAgents = on ? tool.agents.filter((k) => k !== agentKey) : [...tool.agents, agentKey];
     // optimistic update
@@ -304,6 +318,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                   <div className="flex flex-wrap items-center gap-3">
                     <Select
                       value={llmProfileId || "__follow__"}
+                      disabled={!isAdmin}
                       onValueChange={(v) => setForm({ llmProfileId: v === "__follow__" ? "" : v })}
                     >
                       <SelectTrigger id="llm-profile" className="h-8 w-72">
@@ -341,6 +356,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                         min={0}
                         className="h-8 w-32"
                         value={maxTurns}
+                        disabled={!isAdmin}
                         onChange={(e) => setForm({ maxTurns: e.target.value })}
                       />
                     </div>
@@ -354,21 +370,24 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                         min={0}
                         className="h-8 w-32"
                         value={runSecs}
+                        disabled={!isAdmin}
                         onChange={(e) => setForm({ runSecs: e.target.value })}
                       />
                     </div>
                   </>
                 )}
-                <Button size="sm" variant="outline" onClick={saveConfig}>
-                  <SaveIcon /> {t("Save config")}
-                </Button>
+                {isAdmin && (
+                  <Button size="sm" variant="outline" onClick={saveConfig}>
+                    <SaveIcon /> {t("Save config")}
+                  </Button>
+                )}
               </div>
               {showWebSearch && (
                 <div className="flex items-center gap-3 border-t pt-3">
                   <Switch
                     id="web-search"
                     checked={webSearch}
-                    disabled={!webSearchGlobalOn}
+                    disabled={!isAdmin || !webSearchGlobalOn}
                     onCheckedChange={(v) => setForm({ webSearch: v })}
                   />
                   <div className="grid gap-0.5">
@@ -390,6 +409,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                   <Switch
                     id="interactive-shell"
                     checked={interactiveShell}
+                    disabled={!isAdmin}
                     onCheckedChange={(v) => setForm({ interactiveShell: v })}
                   />
                   <div className="grid gap-0.5">
@@ -409,22 +429,36 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
           <div className="grid gap-2">
             <Label className="text-muted-foreground text-xs">
-              {t("Variables (click to insert a placeholder; replaced with runtime data when rendered)")}
+              {isAdmin
+                ? t("Variables (click to insert a placeholder; replaced with runtime data when rendered)")
+                : t("Variables (replaced with runtime data when rendered)")}
             </Label>
             <div className="flex flex-wrap gap-2">
               {variables.map((v) => (
                 <Tooltip key={v.name}>
                   <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      onClick={() => dispatch({ type: "variableInserted", name: v.name })}
-                      className="hover:bg-muted inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
-                    >
-                      {`{{.${v.name}}}`}
-                      <Badge variant="secondary" className="px-1 py-0 text-[10px]">
-                        {t(v.source)}
-                      </Badge>
-                    </button>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => dispatch({ type: "variableInserted", name: v.name })}
+                        className="hover:bg-muted inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
+                      >
+                        {`{{.${v.name}}}`}
+                        <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+                          {t(v.source)}
+                        </Badge>
+                      </button>
+                    ) : (
+                      <span
+                        tabIndex={0}
+                        className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
+                      >
+                        {`{{.${v.name}}}`}
+                        <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+                          {t(v.source)}
+                        </Badge>
+                      </span>
+                    )}
                   </TooltipTrigger>
                   <TooltipContent className="max-w-xs">
                     <p className="font-medium">{v.description}</p>
@@ -440,36 +474,41 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
             className="font-mono text-xs"
             rows={16}
             value={prompt}
+            readOnly={!isAdmin}
             placeholder={t("Leave empty to use the built-in default prompt")}
-            onChange={(e) => setForm({ prompt: e.target.value })}
+            onChange={(e) => {
+              if (isAdmin) setForm({ prompt: e.target.value });
+            }}
           />
 
-          <div className="flex flex-wrap gap-2">
-            <Dialog>
-              <DialogTrigger asChild>
-                <Button variant="outline" size="sm" onClick={doPreview}>
-                  <EyeIcon /> {t("Render preview")}
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-2xl">
-                <DialogHeader>
-                  <DialogTitle>{t("Render preview")}</DialogTitle>
-                  <DialogDescription>
-                    {t("All {var} have been replaced by the backend with sample values.", { var: "{{.Var}}" })}
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="max-h-[60vh] overflow-auto rounded-md border bg-muted/30 p-3">
-                  <Markdown text={preview} />
-                </div>
-              </DialogContent>
-            </Dialog>
-            <Button size="sm" onClick={savePrompt}>
-              <SaveIcon /> {t("Save as new version")}
-            </Button>
-            <Button variant="outline" size="sm" onClick={resetPrompt}>
-              <RotateCcwIcon /> {t("Restore default")}
-            </Button>
-          </div>
+          {isAdmin && (
+            <div className="flex flex-wrap gap-2">
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button variant="outline" size="sm" onClick={doPreview}>
+                    <EyeIcon /> {t("Render preview")}
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="sm:max-w-2xl">
+                  <DialogHeader>
+                    <DialogTitle>{t("Render preview")}</DialogTitle>
+                    <DialogDescription>
+                      {t("All {var} have been replaced by the backend with sample values.", { var: "{{.Var}}" })}
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="max-h-[60vh] overflow-auto rounded-md border bg-muted/30 p-3">
+                    <Markdown text={preview} />
+                  </div>
+                </DialogContent>
+              </Dialog>
+              <Button size="sm" onClick={savePrompt}>
+                <SaveIcon /> {t("Save as new version")}
+              </Button>
+              <Button variant="outline" size="sm" onClick={resetPrompt}>
+                <RotateCcwIcon /> {t("Restore default")}
+              </Button>
+            </div>
+          )}
 
           <Separator />
           <div className="grid gap-2">
@@ -570,21 +609,23 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                     <GitCompareIcon className="mr-1 size-3.5" /> {t("Compare with current")}
                   </Button>
                 )}
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    if (viewVer) {
-                      dispatch({ type: "viewedVersionLoaded" });
-                      toast.success(
-                        t('Loaded v{version} into the editor; click "Save as new version" to confirm', {
-                          version: viewVer.version,
-                        }),
-                      );
-                    }
-                  }}
-                >
-                  {t("Load into editor")}
-                </Button>
+                {isAdmin && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      if (viewVer) {
+                        dispatch({ type: "viewedVersionLoaded" });
+                        toast.success(
+                          t('Loaded v{version} into the editor; click "Save as new version" to confirm', {
+                            version: viewVer.version,
+                          }),
+                        );
+                      }
+                    }}
+                  >
+                    {t("Load into editor")}
+                  </Button>
+                )}
               </div>
             </DialogContent>
           </Dialog>
@@ -647,8 +688,11 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
             className="font-mono text-xs"
             rows={10}
             value={wrapup}
+            readOnly={!isAdmin}
             placeholder={wrapupDefault || t("Leave empty to use the built-in default wrap-up prompt")}
-            onChange={(e) => setForm({ wrapup: e.target.value })}
+            onChange={(e) => {
+              if (isAdmin) setForm({ wrapup: e.target.value });
+            }}
           />
           <div className="grid gap-1.5">
             <Label htmlFor="wrapup-turns" className="text-xs">
@@ -662,17 +706,20 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               min={0}
               className="h-8 w-32"
               value={wrapupTurns}
+              disabled={!isAdmin}
               onChange={(e) => setForm({ wrapupTurns: e.target.value })}
             />
           </div>
-          <div className="flex gap-2">
-            <Button size="sm" onClick={saveWrapup}>
-              {t("Save")}
-            </Button>
-            <Button size="sm" variant="outline" onClick={resetWrapup}>
-              {t("Restore default")}
-            </Button>
-          </div>
+          {isAdmin && (
+            <div className="flex gap-2">
+              <Button size="sm" onClick={saveWrapup}>
+                {t("Save")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={resetWrapup}>
+                {t("Restore default")}
+              </Button>
+            </div>
+          )}
           {wrapupDefault && (
             <>
               <Separator />
@@ -713,10 +760,13 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 className="font-mono text-xs"
                 rows={10}
                 value={ttWrapup}
+                readOnly={!isAdmin}
                 placeholder={
                   ttWrapupDefault || t("Leave empty to use the built-in default task timeout wrap-up prompt")
                 }
-                onChange={(e) => setForm({ ttWrapup: e.target.value })}
+                onChange={(e) => {
+                  if (isAdmin) setForm({ ttWrapup: e.target.value });
+                }}
               />
               <div className="grid gap-1.5">
                 <Label htmlFor="tt-turns" className="text-xs">
@@ -728,17 +778,20 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                   min={0}
                   className="h-8 w-32"
                   value={ttTurns}
+                  disabled={!isAdmin}
                   onChange={(e) => setForm({ ttTurns: e.target.value })}
                 />
               </div>
-              <div className="flex gap-2">
-                <Button size="sm" onClick={saveTaskTimeoutWrapup}>
-                  {t("Save")}
-                </Button>
-                <Button size="sm" variant="outline" onClick={resetTaskTimeoutWrapup}>
-                  {t("Restore default")}
-                </Button>
-              </div>
+              {isAdmin && (
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={saveTaskTimeoutWrapup}>
+                    {t("Save")}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={resetTaskTimeoutWrapup}>
+                    {t("Restore default")}
+                  </Button>
+                </div>
+              )}
               {ttWrapupDefault && (
                 <div className="grid gap-1.5">
                   <Label className="text-muted-foreground text-xs">
@@ -763,6 +816,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               <Checkbox
                 aria-label={m.name}
                 checked={mcpVisible.includes(m.id)}
+                disabled={!isAdmin}
                 onCheckedChange={() => toggleMcp(m.id)}
               />
               {m.name}
@@ -782,6 +836,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               <Checkbox
                 aria-label={s.name}
                 checked={skillVisible.includes(s.name)}
+                disabled={!isAdmin}
                 onCheckedChange={() => toggleSkill(s.name)}
               />
               <span className="font-mono text-xs">{s.name}</span>
@@ -807,7 +862,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 <Checkbox
                   aria-label={tool.key}
                   checked={tool.agents.includes(agentKey)}
-                  disabled={gated}
+                  disabled={!isAdmin || gated}
                   onCheckedChange={() => toggleTool(tool)}
                 />
                 <span className="font-mono text-xs">{tool.key}</span>
@@ -840,7 +895,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       {/* Triggers (P3, custom agents only) */}
       {isCustom && (
         <TabsContent value="triggers" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-          <AgentTriggersTab agentKey={agentKey} agent={detail?.agent} />
+          <AgentTriggersTab agentKey={agentKey} agent={detail?.agent} isAdmin={isAdmin} />
         </TabsContent>
       )}
     </Tabs>
@@ -904,7 +959,7 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
 // AgentTriggersTab manages a custom agent's P3 triggers: list + add + delete.
 // Each trigger fires (schedule/finding found/goal met/task timeout/tool call, multi-select) → a new conversation runs
 // in parallel with the base user message + auto context appended by the backend.
-function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent }) {
+function AgentTriggersTab({ agentKey, agent, isAdmin }: { agentKey: string; agent?: Agent; isAdmin: boolean }) {
   const [state, dispatch] = React.useReducer(agentTriggersTabReducer, agent, createAgentTriggersTabState);
   const { triggers, tools } = state;
   // post-trigger handling policy (per agent); initial value comes from agent detail, saved on change.
@@ -944,6 +999,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
     trigger_merge_mode?: "by_task" | "all" | "none";
     trigger_max_parallel?: number;
   }) {
+    if (!isAdmin) return;
     try {
       await api.saveAgentConfig(agentKey, patch);
     } catch (e) {
@@ -969,6 +1025,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
   // submit creates or saves changes based on editingId; editing keeps the trigger's enabled state.
   async function submit() {
+    if (!isAdmin) return;
     const n = onInterval ? Math.max(1, Math.floor(Number(intervalSec) || 0)) : 0;
     if (n === 0 && !onFinding && !onGoalMet && !onTaskTimeout && !onToolCall && !onTaskCreate) {
       toast.error(t("Select at least one trigger condition"));
@@ -1013,6 +1070,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
     }
   }
   async function toggleEnabled(trg: AgentTrigger) {
+    if (!isAdmin) return;
     try {
       await api.updateTrigger(trg.id, {
         enabled: !trg.enabled,
@@ -1036,6 +1094,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
     }
   }
   async function del(id: number) {
+    if (!isAdmin) return;
     try {
       await api.deleteTrigger(id);
       if (editingId === id) dispatch({ type: "formReset" });
@@ -1076,7 +1135,9 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
             <Label className="text-xs">{t("Run mode")}</Label>
             <Select
               value={runMode}
+              disabled={!isAdmin}
               onValueChange={(v) => {
+                if (!isAdmin) return;
                 const rm = v as "serial" | "parallel";
                 dispatch({ type: "behaviorChanged", patch: { runMode: rm } });
                 void saveBehavior({ trigger_run_mode: rm });
@@ -1096,8 +1157,9 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
             <Label className="text-xs">{t("Merge mode")}</Label>
             <Select
               value={mergeMode}
-              disabled={runMode === "parallel"}
+              disabled={!isAdmin || runMode === "parallel"}
               onValueChange={(v) => {
+                if (!isAdmin) return;
                 const mm = v as "by_task" | "all" | "none";
                 dispatch({ type: "behaviorChanged", patch: { mergeMode: mm } });
                 void saveBehavior({ trigger_merge_mode: mm });
@@ -1125,8 +1187,10 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
                 min={0}
                 className="h-8 w-28"
                 value={maxParallel}
+                disabled={!isAdmin}
                 onChange={(e) => dispatch({ type: "behaviorChanged", patch: { maxParallel: e.target.value } })}
                 onBlur={() => {
+                  if (!isAdmin) return;
                   const n = Math.max(0, Math.floor(Number(maxParallel) || 0));
                   dispatch({ type: "behaviorChanged", patch: { maxParallel: String(n) } });
                   void saveBehavior({ trigger_max_parallel: n });
@@ -1153,7 +1217,8 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
       </div>
 
       {/* create / edit trigger */}
-      <div className="grid gap-3 rounded-md border p-3">
+      {isAdmin && (
+        <div className="grid gap-3 rounded-md border p-3">
         <Label className="text-muted-foreground text-xs">
           {editingId != null
             ? t('Edit trigger #{id} (click "Save changes" when done)', { id: editingId })
@@ -1353,7 +1418,8 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
             </Button>
           )}
         </div>
-      </div>
+        </div>
+      )}
 
       {/* existing triggers */}
       <div className="grid gap-2">
@@ -1367,15 +1433,19 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
               editingId === trg.id && "border-primary bg-primary/5",
             )}
           >
-            <Switch checked={trg.enabled} onCheckedChange={() => toggleEnabled(trg)} className="mt-0.5" />
+            {isAdmin && <Switch checked={trg.enabled} onCheckedChange={() => toggleEnabled(trg)} className="mt-0.5" />}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium">{condLabel(trg)}</span>
-                {!trg.enabled && (
+                {!trg.enabled ? (
                   <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">
                     {t("Disabled")}
                   </Badge>
-                )}
+                ) : !isAdmin ? (
+                  <Badge variant="secondary" className="px-1 py-0 text-[9px]">
+                    {t("Enabled")}
+                  </Badge>
+                ) : null}
               </div>
               <div className="text-muted-foreground grid gap-0.5 text-xs">
                 {trg.interval_sec > 0 && trg.interval_message && (
@@ -1407,26 +1477,30 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
                 )}
               </div>
             </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => dispatch({ type: "editStarted", trigger: trg })}
-              title={t("Edit")}
-              aria-label={t("Edit")}
-            >
-              <PencilIcon className="size-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-destructive"
-              onClick={() => del(trg.id)}
-              title={t("Delete")}
-              aria-label={t("Delete")}
-            >
-              <Trash2Icon className="size-3.5" />
-            </Button>
+            {isAdmin && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => dispatch({ type: "editStarted", trigger: trg })}
+                  title={t("Edit")}
+                  aria-label={t("Edit")}
+                >
+                  <PencilIcon className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-destructive"
+                  onClick={() => del(trg.id)}
+                  title={t("Delete")}
+                  aria-label={t("Delete")}
+                >
+                  <Trash2Icon className="size-3.5" />
+                </Button>
+              </>
+            )}
           </div>
         ))}
       </div>

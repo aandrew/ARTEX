@@ -576,16 +576,6 @@ func activityDTO(a db.Activity) ActivityDTO {
 	return d
 }
 
-// activityDTOForRole strips Detail for non-admin principals so live SSE frames
-// match the summary-only /activity and /activity/history endpoints.
-func activityDTOForRole(a db.Activity, role string) ActivityDTO {
-	d := activityDTO(a)
-	if role != db.RoleAdmin {
-		d.Detail = ""
-	}
-	return d
-}
-
 func activityDTOs(in []db.Activity) []ActivityDTO {
 	out := make([]ActivityDTO, 0, len(in))
 	for _, a := range in {
@@ -732,6 +722,71 @@ func llmProfileDTOs(in []*db.LLMProfile) []LLMProfileDTO {
 	out := make([]LLMProfileDTO, 0, len(in))
 	for _, p := range in {
 		out = append(out, llmProfileDTO(p))
+	}
+	return out
+}
+
+// LLMProfileReadOnlyDTO omits sensitive endpoint/credential hints (api_key_hint,
+// base_url, proxy, session_header_key, user_agent) for non-admin callers while
+// preserving all other profile metadata.
+type LLMProfileReadOnlyDTO struct {
+	llmpolicy.Options
+	ID                  string           `json:"id"`
+	Name                string           `json:"name"`
+	Format              string           `json:"format"`
+	ProxySet            bool             `json:"proxy_set"`
+	Model               string           `json:"model"`
+	RatePerSecond       float64          `json:"rate_per_second"`
+	RatePerMinute       float64          `json:"rate_per_minute"`
+	ContextWindowK      int              `json:"context_window_k"`
+	ThinkingType        string           `json:"thinking_type"`
+	ReasoningEffort     string           `json:"reasoning_effort"`
+	IsDefault           bool             `json:"is_default"`
+	Priority            int              `json:"priority"`
+	PoolExclude         bool             `json:"pool_exclude"`
+	Streaming           bool             `json:"streaming"`
+	MaxTokens           int              `json:"max_tokens"`
+	MaxTokensField      string           `json:"max_tokens_field"`
+	CustomHeadersSet    bool             `json:"custom_headers_set"`
+	Retry               db.RetryOverride `json:"retry"`
+	PriceInputPerM      float64          `json:"price_input_per_m"`
+	PriceOutputPerM     float64          `json:"price_output_per_m"`
+	PriceCacheReadPerM  float64          `json:"price_cache_read_per_m"`
+	PriceCacheWritePerM float64          `json:"price_cache_write_per_m"`
+}
+
+func llmProfileReadOnlyDTO(p *db.LLMProfile) LLMProfileReadOnlyDTO {
+	return LLMProfileReadOnlyDTO{
+		Options:             p.Options,
+		ID:                  i64s(p.ID),
+		Name:                p.Name,
+		Format:              p.Format,
+		ProxySet:            p.Proxy != "",
+		Model:               p.Model,
+		RatePerSecond:       p.RatePerSecond,
+		RatePerMinute:       p.RatePerMinute,
+		ContextWindowK:      p.ContextWindowK,
+		ThinkingType:        p.ThinkingType,
+		ReasoningEffort:     p.ReasoningEffort,
+		IsDefault:           p.IsDefault,
+		Priority:            p.Priority,
+		PoolExclude:         p.PoolExclude,
+		Streaming:           p.Streaming,
+		MaxTokens:           p.MaxTokens,
+		MaxTokensField:      p.MaxTokensField,
+		CustomHeadersSet:    p.CustomHeaders != "",
+		Retry:               p.Retry,
+		PriceInputPerM:      p.PriceInputPerM,
+		PriceOutputPerM:     p.PriceOutputPerM,
+		PriceCacheReadPerM:  p.PriceCacheReadPerM,
+		PriceCacheWritePerM: p.PriceCacheWritePerM,
+	}
+}
+
+func llmProfileReadOnlyDTOs(in []*db.LLMProfile) []LLMProfileReadOnlyDTO {
+	out := make([]LLMProfileReadOnlyDTO, 0, len(in))
+	for _, p := range in {
+		out = append(out, llmProfileReadOnlyDTO(p))
 	}
 	return out
 }

@@ -53,6 +53,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { useQueryState } from "@/hooks/use-query-state";
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
@@ -267,12 +268,14 @@ function LLMProfileRow({
   selected,
   onChange,
   disabled,
+  canChange = true,
   rightSlot,
 }: {
   profiles: LLMProfile[];
   selected: number | null;
   onChange: (id: number | null) => void;
   disabled?: boolean;
+  canChange?: boolean;
   rightSlot?: React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -290,61 +293,63 @@ function LLMProfileRow({
       <span className="truncate text-muted-foreground/70 text-xs" title={label}>
         {label}
       </span>
-      <Popover open={open} onOpenChange={disabled ? undefined : setOpen}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            disabled={disabled}
-            className="flex shrink-0 items-center gap-0.5 text-primary text-xs hover:underline disabled:pointer-events-none disabled:opacity-40"
-          >
-            {t("Change")}
-            <ChevronDownIcon className="size-3" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-64 p-1">
-          <p className="text-muted-foreground px-2 py-1 text-[11px] font-medium">{t("Select an LLM profile")}</p>
-          {/* default option */}
-          <button
-            type="button"
-            onClick={() => {
-              onChange(null);
-              setOpen(false);
-            }}
-            className={cn(
-              "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
-              selected == null && "bg-accent",
-            )}
-          >
-            <span className="text-sm">
-              {activeDefault ? t("Default ({name})", { name: activeDefault.name }) : t("Default")}
-            </span>
-            {activeDefault && (
-              <span className="text-muted-foreground text-[11px]">
-                {activeDefault.format} · {activeDefault.model}
-              </span>
-            )}
-          </button>
-          {profiles.map((p) => (
+      {canChange && (
+        <Popover open={open} onOpenChange={disabled ? undefined : setOpen}>
+          <PopoverTrigger asChild>
             <button
-              key={p.id}
+              type="button"
+              disabled={disabled}
+              className="flex shrink-0 items-center gap-0.5 text-primary text-xs hover:underline disabled:pointer-events-none disabled:opacity-40"
+            >
+              {t("Change")}
+              <ChevronDownIcon className="size-3" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-64 p-1">
+            <p className="text-muted-foreground px-2 py-1 text-[11px] font-medium">{t("Select an LLM profile")}</p>
+            {/* default option */}
+            <button
               type="button"
               onClick={() => {
-                onChange(Number(p.id));
+                onChange(null);
                 setOpen(false);
               }}
               className={cn(
                 "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
-                selected === Number(p.id) && "bg-accent",
+                selected == null && "bg-accent",
               )}
             >
-              <span className="text-sm">{p.name}</span>
-              <span className="text-muted-foreground text-[11px]">
-                {p.format} · {p.model}
+              <span className="text-sm">
+                {activeDefault ? t("Default ({name})", { name: activeDefault.name }) : t("Default")}
               </span>
+              {activeDefault && (
+                <span className="text-muted-foreground text-[11px]">
+                  {activeDefault.format} · {activeDefault.model}
+                </span>
+              )}
             </button>
-          ))}
-        </PopoverContent>
-      </Popover>
+            {profiles.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  onChange(Number(p.id));
+                  setOpen(false);
+                }}
+                className={cn(
+                  "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
+                  selected === Number(p.id) && "bg-accent",
+                )}
+              >
+                <span className="text-sm">{p.name}</span>
+                <span className="text-muted-foreground text-[11px]">
+                  {p.format} · {p.model}
+                </span>
+              </button>
+            ))}
+          </PopoverContent>
+        </Popover>
+      )}
       {rightSlot}
     </div>
   );
@@ -481,6 +486,7 @@ function ChatView({
   conv,
   agents,
   profiles,
+  isAdmin,
   initial,
   onTitleMaybeChanged,
   onConvUpdated,
@@ -488,13 +494,17 @@ function ChatView({
   conv: Conversation;
   agents: Agent[];
   profiles: LLMProfile[];
+  isAdmin: boolean;
   // pending text + already-uploaded attachments handed off from a draft that
   // created this conversation via the paperclip (consumed once, on mount).
   initial?: { input?: string; attachments?: ChatAttachment[] };
   onTitleMaybeChanged: () => void;
   onConvUpdated: () => void;
 }) {
-  const approvalFocus: ReturnType<typeof useApprovalFocus> = useApprovalFocus({ conversationId: conv.id });
+  const approvalFocus: ReturnType<typeof useApprovalFocus> = useApprovalFocus({
+    conversationId: conv.id,
+    enabled: isAdmin,
+  });
   // Upload method 1: already-uploaded attachments (stored under sessions/conv-<id>/uploads/) are sent with the next message.
   const [state, dispatch] = React.useReducer(chatViewReducer, initial, initChatViewState);
   const { messages, running, historyLoaded, hasMore } = state.transcript;
@@ -508,9 +518,10 @@ function ChatView({
   const loadingMoreRef = React.useRef(false); // guard: one scroll-up load at a time
   const agent = agents.find((a) => a.key === conv.agent_key);
   const currentProfileId = conv.llm_profile_id ?? null;
-  const side = useSideQuestions(`/api/conversations/${conv.id}`);
+  const side = useSideQuestions(isAdmin ? `/api/conversations/${conv.id}` : null);
 
   async function changeProfile(id: number | null) {
+    if (!isAdmin) return;
     try {
       await api.updateConversationProfile(conv.id, id);
       onConvUpdated();
@@ -704,7 +715,7 @@ function ChatView({
   // pickFiles uploads into this conversation's session dir (sessions/conv-<id>/
   // uploads/) and queues the returned metadata to send with the next message.
   async function pickFiles(files: File[]) {
-    if (files.length === 0) return;
+    if (!isAdmin || files.length === 0) return;
     dispatch({ type: "request/started", key: "upload" });
     try {
       const r = await api.chatUpload("session", `conv-${conv.id}`, files);
@@ -717,6 +728,7 @@ function ChatView({
   }
 
   async function send() {
+    if (!isAdmin) return;
     const msg = input.trim();
     const atts = attachments;
     if (side.handleCommand(msg, () => dispatch({ type: "composerChanged", patch: { input: "" } }))) return;
@@ -740,7 +752,7 @@ function ChatView({
   // the next 1s poll once the backend unwinds the agent; the trigger queue is not
   // affected — the agent's next queued fire still starts.
   async function stop() {
-    if (stopping) return;
+    if (!isAdmin || stopping) return;
     dispatch({ type: "request/started", key: "stop" });
     try {
       await api.stopConversation(conv.id);
@@ -767,7 +779,7 @@ function ChatView({
           <span className="text-muted-foreground min-w-0 truncate text-xs">{agent.description}</span>
         )}
         {running && <LiveBadge />}
-        <SideQuestionButton side={side} />
+        {isAdmin && <SideQuestionButton side={side} />}
         <div className="text-muted-foreground ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs max-sm:w-full max-sm:flex-wrap">
           {tokenTotal.turns > 0 && (
             <span title={t("Agent loop turns (model calls)")} className="tabular-nums">
@@ -786,7 +798,7 @@ function ChatView({
         </div>
       </div>
 
-      <ApprovalExecutionFocus focus={approvalFocus} history={focusHistory} />
+      {isAdmin && <ApprovalExecutionFocus focus={approvalFocus} history={focusHistory} />}
 
       {/* messages */}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -794,7 +806,9 @@ function ChatView({
           <div className="min-w-0 max-w-full px-4 py-3" ref={contentRef}>
             {messages.length === 0 && !running ? (
               <div className="text-muted-foreground py-10 text-center text-sm">
-                {t('Start a conversation with "{name}"', { name: agent?.name ?? conv.agent_key })}
+                {isAdmin
+                  ? t('Start a conversation with "{name}"', { name: agent?.name ?? conv.agent_key })
+                  : t("No messages in this conversation")}
               </div>
             ) : (
               <>
@@ -808,7 +822,8 @@ function ChatView({
                   live={running}
                   chat
                   fetchDetail={fetchDetail}
-                  focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
+                  canLoadDetail
+                  focusedSeq={isAdmin && focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
                 />
               </>
             )}
@@ -817,32 +832,37 @@ function ChatView({
         <ScrollToBottomButton visible={showScrollToBottom} onClick={scrollToBottom} />
       </div>
 
-      <Composer
-        value={input}
-        onChange={(value) => dispatch({ type: "composerChanged", patch: { input: value } })}
-        onSend={send}
-        disabled={running || sending}
-        allowBtw
-        placeholder={
-          running
-            ? t("Agent is replying; type /btw to ask a side question…")
-            : t("Type a message, @ to reference records, Enter to send")
-        }
-        running={running}
-        onStop={stop}
-        stopDisabled={stopping}
-        attachments={attachments}
-        onPickFiles={pickFiles}
-        onRemoveAttachment={(path) => dispatch({ type: "attachmentRemoved", path })}
-        uploading={uploading}
-      />
-      <LLMProfileRow
-        profiles={profiles}
-        selected={currentProfileId}
-        onChange={changeProfile}
-        disabled={running || sending}
-        rightSlot={<TodoPopover seq={latestTodoSeq} fetchDetail={fetchDetail} />}
-      />
+      {isAdmin && (
+        <Composer
+          value={input}
+          onChange={(value) => dispatch({ type: "composerChanged", patch: { input: value } })}
+          onSend={send}
+          disabled={running || sending}
+          allowBtw
+          placeholder={
+            running
+              ? t("Agent is replying; type /btw to ask a side question…")
+              : t("Type a message, @ to reference records, Enter to send")
+          }
+          running={running}
+          onStop={stop}
+          stopDisabled={stopping}
+          attachments={attachments}
+          onPickFiles={pickFiles}
+          onRemoveAttachment={(path) => dispatch({ type: "attachmentRemoved", path })}
+          uploading={uploading}
+        />
+      )}
+      <div className={cn(!isAdmin && "border-t px-3 py-1.5")}>
+        <LLMProfileRow
+          profiles={profiles}
+          selected={currentProfileId}
+          onChange={changeProfile}
+          disabled={running || sending}
+          canChange={isAdmin}
+          rightSlot={<TodoPopover seq={latestTodoSeq} fetchDetail={fetchDetail} />}
+        />
+      </div>
     </SideQuestionWorkspace>
   );
 }
@@ -855,6 +875,7 @@ const ConversationItem = React.memo(function ConversationItem({
   agent,
   showAgent = true,
   active,
+  isAdmin,
   renaming,
   renameText,
   onSelect,
@@ -872,6 +893,7 @@ const ConversationItem = React.memo(function ConversationItem({
   agent?: Agent;
   showAgent?: boolean;
   active: boolean;
+  isAdmin: boolean;
   renaming: boolean;
   renameText: string;
   onSelect: (id: number) => void;
@@ -891,11 +913,11 @@ const ConversationItem = React.memo(function ConversationItem({
   const pinned = conversationIsPinned(conv);
 
   React.useEffect(() => {
-    if (!renaming) return;
+    if (!isAdmin || !renaming) return;
     cancelRenameRef.current = false;
     renameInputRef.current?.focus();
     renameInputRef.current?.select();
-  }, [renaming]);
+  }, [isAdmin, renaming]);
 
   return (
     <div
@@ -904,7 +926,7 @@ const ConversationItem = React.memo(function ConversationItem({
         active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
       )}
     >
-      {selectionMode && (
+      {isAdmin && selectionMode && (
         <Checkbox
           checked={selectedForDelete}
           onCheckedChange={(checked) => onSelectedForDeleteChange(conv.id, checked === true)}
@@ -912,7 +934,7 @@ const ConversationItem = React.memo(function ConversationItem({
           className="ml-1 shrink-0"
         />
       )}
-      {renaming ? (
+      {isAdmin && renaming ? (
         <input
           ref={renameInputRef}
           value={renameText}
@@ -934,8 +956,8 @@ const ConversationItem = React.memo(function ConversationItem({
         <button
           type="button"
           onClick={() => onSelect(conv.id)}
-          onDoubleClick={() => onStartRename(conv)}
-          title={t("Double-click to rename")}
+          onDoubleClick={isAdmin ? () => onStartRename(conv) : undefined}
+          title={isAdmin ? t("Double-click to rename") : undefined}
           className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left"
         >
           <div className="flex min-w-0 items-center gap-1.5">
@@ -968,51 +990,55 @@ const ConversationItem = React.memo(function ConversationItem({
           </div>
         </button>
       )}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground shrink-0"
-            aria-label={t('Manage conversation "{title}"', { title: conv.title || t("New conversation") })}
-          >
-            <MoreHorizontalIcon />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuGroup>
-            <DropdownMenuItem onSelect={() => onStartRename(conv)}>
-              <PencilIcon />
-              {t("Rename")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onTogglePinned(conv)}>
-              {pinned ? <PinOffIcon /> : <PinIcon />}
-              {pinned ? t("Unpin") : t("Pin")}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-              <Trash2Icon />
-              {t("Delete")}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('Delete conversation "{title}"?', { title: conv.title || t("New conversation") })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>{t("This action cannot be undone.")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => onDelete(conv.id)}>{t("Delete")}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {isAdmin && (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground shrink-0"
+                aria-label={t('Manage conversation "{title}"', { title: conv.title || t("New conversation") })}
+              >
+                <MoreHorizontalIcon />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuGroup>
+                <DropdownMenuItem onSelect={() => onStartRename(conv)}>
+                  <PencilIcon />
+                  {t("Rename")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onTogglePinned(conv)}>
+                  {pinned ? <PinOffIcon /> : <PinIcon />}
+                  {pinned ? t("Unpin") : t("Pin")}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                  <Trash2Icon />
+                  {t("Delete")}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {t('Delete conversation "{title}"?', { title: conv.title || t("New conversation") })}
+                </AlertDialogTitle>
+                <AlertDialogDescription>{t("This action cannot be undone.")}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+                <AlertDialogAction onClick={() => onDelete(conv.id)}>{t("Delete")}</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
+      )}
     </div>
   );
 });
@@ -1062,6 +1088,7 @@ function AgentGroupHeader({
 }
 
 export default function ChatPage() {
+  const isAdmin = useIsAdmin();
   const [state, dispatch] = React.useReducer(chatPageReducer, undefined, initChatPageState);
   const { agents, profiles } = state.catalog;
   const { items: convs, loaded: convsLoaded } = state.list;
@@ -1248,6 +1275,7 @@ export default function ChatPage() {
 
   const del = React.useCallback(
     async (id: number) => {
+      if (!isAdmin) return;
       try {
         await api.deleteConversation(id);
         setSelectedId((current) => (current === id ? null : current));
@@ -1257,10 +1285,11 @@ export default function ChatPage() {
         toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
       }
     },
-    [reloadConvs, setSelectedId],
+    [isAdmin, reloadConvs, setSelectedId],
   );
 
   async function deleteSelectedConversations() {
+    if (!isAdmin) return;
     const ids = [...selectedConversationIds];
     if (ids.length === 0 || bulkDeleting) return;
     dispatch({ type: "request/started", key: "bulkDelete" });
@@ -1302,6 +1331,7 @@ export default function ChatPage() {
 
   const togglePinned = React.useCallback(
     async (conversation: Conversation) => {
+      if (!isAdmin) return;
       const pinned = conversationIsPinned(conversation);
       try {
         await api.pinConversation(conversation.id, !pinned);
@@ -1311,15 +1341,20 @@ export default function ChatPage() {
         toast.error(pinned ? t("Failed to unpin: {error}", { error }) : t("Failed to pin: {error}", { error }));
       }
     },
-    [reloadConvs],
+    [isAdmin, reloadConvs],
   );
 
-  const startRename = React.useCallback((c: Conversation) => {
-    dispatch({ type: "renameChanged", patch: { id: c.id, text: c.title || "" } });
-  }, []);
+  const startRename = React.useCallback(
+    (c: Conversation) => {
+      if (!isAdmin) return;
+      dispatch({ type: "renameChanged", patch: { id: c.id, text: c.title || "" } });
+    },
+    [isAdmin],
+  );
   const setRenameText = React.useCallback((text: string) => dispatch({ type: "renameChanged", patch: { text } }), []);
   const commitRename = React.useCallback(
     async (id: number, value: string) => {
+      if (!isAdmin) return;
       const title = value.trim();
       dispatch({ type: "renameChanged", patch: { id: null } });
       if (!title) return;
@@ -1330,7 +1365,7 @@ export default function ChatPage() {
         toast.error(t("Rename failed: {error}", { error: (e as Error).message }));
       }
     },
-    [reloadConvs],
+    [isAdmin, reloadConvs],
   );
   const cancelRename = React.useCallback(() => dispatch({ type: "renameChanged", patch: { id: null } }), []);
 
@@ -1343,9 +1378,11 @@ export default function ChatPage() {
         {/* left: conversation list */}
         <div className="bg-card flex flex-col overflow-hidden rounded-lg border">
           <div className="flex flex-col gap-2 border-b p-2">
-            <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
-              <PlusIcon /> {t("New conversation")}
-            </Button>
+            {isAdmin && (
+              <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
+                <PlusIcon /> {t("New conversation")}
+              </Button>
+            )}
             <Select
               value={agentFilter === null ? "all" : `agent:${agentFilter}`}
               onValueChange={(value) => changeAgentFilter(value === "all" ? null : value.slice(6))}
@@ -1367,7 +1404,7 @@ export default function ChatPage() {
               </SelectContent>
             </Select>
             {convs.length > 0 &&
-              (selectionMode ? (
+              (isAdmin && selectionMode ? (
                 <div className="flex items-center gap-2 px-1">
                   <Checkbox
                     checked={conversationHeaderChecked}
@@ -1400,16 +1437,18 @@ export default function ChatPage() {
                   <span className="text-muted-foreground min-w-0 flex-1 text-xs tabular-nums">
                     {conversationCountLabel}
                   </span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-muted-foreground"
-                    onClick={() => dispatch({ type: "selectionModeEntered" })}
-                    disabled={filteredConversations.length === 0}
-                  >
-                    <ListChecksIcon data-icon="inline-start" />
-                    {t("Select")}
-                  </Button>
+                  {isAdmin && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-muted-foreground"
+                      onClick={() => dispatch({ type: "selectionModeEntered" })}
+                      disabled={filteredConversations.length === 0}
+                    >
+                      <ListChecksIcon data-icon="inline-start" />
+                      {t("Select")}
+                    </Button>
+                  )}
                 </div>
               ))}
           </div>
@@ -1430,6 +1469,7 @@ export default function ChatPage() {
                   conv={c}
                   agent={agentByKey.get(c.agent_key)}
                   active={selectedId === c.id}
+                  isAdmin={isAdmin}
                   renaming={renamingId === c.id}
                   renameText={renamingId === c.id ? renameText : ""}
                   onSelect={selectConversation}
@@ -1462,6 +1502,7 @@ export default function ChatPage() {
                           agent={agentByKey.get(c.agent_key)}
                           showAgent={false}
                           active={selectedId === c.id}
+                          isAdmin={isAdmin}
                           renaming={renamingId === c.id}
                           renameText={renamingId === c.id ? renameText : ""}
                           onSelect={selectConversation}
@@ -1502,6 +1543,7 @@ export default function ChatPage() {
               conv={selected}
               agents={agents}
               profiles={profiles}
+              isAdmin={isAdmin}
               initial={pendingByConv[selected.id]}
               onTitleMaybeChanged={reloadConvs}
               onConvUpdated={reloadConvs}
@@ -1510,7 +1552,7 @@ export default function ChatPage() {
             <div role="status" className="p-6 text-sm text-muted-foreground">
               {convsLoaded ? t("The conversation has been deleted") : t("Loading the conversation…")}
             </div>
-          ) : (
+          ) : isAdmin ? (
             <DraftChat
               agents={chatAgents}
               profiles={profiles}
@@ -1524,37 +1566,51 @@ export default function ChatPage() {
                 void reloadConvs();
               }}
             />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
+              <div className="bg-muted flex size-12 items-center justify-center rounded-full">
+                <Bot className="text-muted-foreground size-6" />
+              </div>
+              <div className="text-sm font-medium">{t("Read-only chat view")}</div>
+              <p className="text-muted-foreground max-w-md text-xs">
+                {convs.length > 0
+                  ? t("Select a conversation on the left to inspect its transcript.")
+                  : t("No conversations yet")}
+              </p>
+            </div>
           )}
         </div>
       </div>
-      <AlertDialog open={bulkDeleteOpen} onOpenChange={(open) => dispatch({ type: "bulkDeleteOpenChanged", open })}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete {count} selected conversations?", { count: selectedConversationCount })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                "Conversation messages and execution records will be deleted with them. This action cannot be undone.",
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={bulkDeleting}>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={bulkDeleting || selectedConversationCount === 0}
-              onClick={(event) => {
-                event.preventDefault();
-                void deleteSelectedConversations();
-              }}
-            >
-              {bulkDeleting && <Loader2Icon data-icon="inline-start" className="animate-spin" />}
-              {bulkDeleting ? t("Deleting") : t("Confirm delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {isAdmin && (
+        <AlertDialog open={bulkDeleteOpen} onOpenChange={(open) => dispatch({ type: "bulkDeleteOpenChanged", open })}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {t("Delete {count} selected conversations?", { count: selectedConversationCount })}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {t(
+                  "Conversation messages and execution records will be deleted with them. This action cannot be undone.",
+                )}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={bulkDeleting}>{t("Cancel")}</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={bulkDeleting || selectedConversationCount === 0}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void deleteSelectedConversations();
+                }}
+              >
+                {bulkDeleting && <Loader2Icon data-icon="inline-start" className="animate-spin" />}
+                {bulkDeleting ? t("Deleting") : t("Confirm delete")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   );
 }

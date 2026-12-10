@@ -2903,5 +2903,16 @@
   "This permanently deletes the account and immediately revokes all of its active sessions.": "此操作将永久删除该账号，并立即吊销其所有活跃会话。",
   "Please enter your username and password": "请输入用户名和密码",
   "Welcome back — enter your username and password to continue using ARTEX": "欢迎回来 — 请输入用户名和密码以继续使用 ARTEX",
-  "Enter your username": "请输入用户名"
+  "Enter your username": "请输入用户名",
+  "No messages in this conversation": "该会话暂无消息",
+  "Read-only chat view": "只读对话视图",
+  "Select a conversation on the left to inspect its transcript.": "在左侧选择一个对话以查看其记录。",
+  "Admin role required to change target gate": "需要管理员角色才能修改目标审批开关",
+  "Format / model / rate-limit settings shared by all agents. The starred card is the active profile.": "所有 Agent 共用的格式 / 模型 / 限速配置。标星卡片为当前生效配置。",
+  "Notification channel configurations and delivery records are visible to administrators only.": "通知渠道配置和投递记录仅对管理员可见。",
+  "No skills yet": "暂无 Skill",
+  "Parameters": "参数",
+  "(no custom tools yet)": "（暂无自定义工具）",
+  "Description, parameter defaults and agent bindings": "描述、参数默认值与 Agent 绑定",
+  "Variables (replaced with runtime data when rendered)": "变量（渲染时自动替换为运行时数据）"
 }

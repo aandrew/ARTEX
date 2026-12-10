@@ -689,7 +689,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
-      {isAdmin && <TaskInterceptRulesCard taskId={taskId} />}
+      <TaskInterceptRulesCard taskId={taskId} isAdmin={isAdmin} />
       {coverage && coverage.enabled && (coverage.scope_rows > 0 || (coverage.gaps?.length ?? 0) > 0) && (
         <Card>
           <CardHeader>
@@ -915,7 +915,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         </CardContent>
       </Card>
       {/* Egress: what the per-task proxy enforces and its recent decisions */}
-      {isAdmin && <TaskEgressCard taskId={taskId} />}
+      <TaskEgressCard taskId={taskId} />
       {/* Heartbeat */}
       <Card>
         <CardHeader>
@@ -1233,7 +1233,7 @@ const TASK_RULE_KIND_LABEL: Record<AssetInterceptKind, string> = Object.fromEntr
 
 // TaskInterceptRulesCard manages "task-level asset intercept / allow rules" on the task detail overview:
 // list + add + inline edit + delete + enable toggle. Rules apply to this task only and never enter the global table.
-function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
+function TaskInterceptRulesCard({ taskId, isAdmin }: { taskId: string; isAdmin: boolean }) {
   const [state, dispatch] = React.useReducer(taskInterceptRulesCardReducer, initialTaskInterceptRulesCardState);
   const { rules } = state;
   const { pending: busy, error: err } = state.requests.save;
@@ -1298,6 +1298,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   // toggleTargetGate flips the task's target gate. The API answers the patched task, so the switch shows
   // the state the backend actually stored rather than the one that was clicked.
   async function toggleTargetGate(next: boolean) {
+    if (!isAdmin) return;
     const request = ++gateRequestRef.current;
     setGateBusy(true);
     setGateErr("");
@@ -1314,7 +1315,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   }
 
   async function add() {
-    if (!newPattern.trim()) return;
+    if (!isAdmin || !newPattern.trim()) return;
     dispatch({ type: "request/started", key: "save" });
     try {
       await api.createTaskInterceptRule(taskId, {
@@ -1338,7 +1339,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   }
 
   async function saveEdit(r: AssetInterceptRule) {
-    if (!editPattern.trim()) return;
+    if (!isAdmin || !editPattern.trim()) return;
     dispatch({ type: "request/started", key: "save" });
     try {
       await api.updateTaskInterceptRule(taskId, r.id, {
@@ -1360,6 +1361,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   }
 
   async function remove(r: AssetInterceptRule) {
+    if (!isAdmin) return;
     dispatch({ type: "ruleRemoved", id: r.id });
     try {
       await api.deleteTaskInterceptRule(taskId, r.id);
@@ -1369,6 +1371,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   }
 
   async function toggle(r: AssetInterceptRule) {
+    if (!isAdmin) return;
     dispatch({ type: "ruleToggled", id: r.id });
     try {
       await api.toggleTaskInterceptRule(taskId, r.id, !r.enabled);
@@ -1402,10 +1405,14 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
             id={`task-target-gate-${taskId}`}
             aria-describedby={`task-target-gate-note-${taskId}`}
             checked={targetGate === true}
-            disabled={gateBusy || targetGate === undefined || taskFinished}
+            disabled={!isAdmin || gateBusy || targetGate === undefined || taskFinished}
+            title={!isAdmin ? t("Admin role required to change target gate") : undefined}
             onCheckedChange={(checked) => void toggleTargetGate(checked)}
           />
-          <label htmlFor={`task-target-gate-${taskId}`} className="cursor-pointer font-medium">
+          <label
+            htmlFor={`task-target-gate-${taskId}`}
+            className={isAdmin ? "cursor-pointer font-medium" : "font-medium"}
+          >
             {t("Target gate (approve outbound network targets)")}
           </label>
           <span
@@ -1448,53 +1455,55 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           )}
         </p>
         {/* Add form */}
-        <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect
-            size="sm"
-            value={newAction}
-            onChange={(e) => dispatch({ type: "formChanged", patch: { action: e.target.value as "block" | "allow" } })}
-          >
-            <NativeSelectOption value="block">{t("Block")}</NativeSelectOption>
-            <NativeSelectOption value="allow">{t("Allow")}</NativeSelectOption>
-          </NativeSelect>
-          <NativeSelect
-            size="sm"
-            value={newKind}
-            onChange={(e) => dispatch({ type: "formChanged", patch: { kind: e.target.value as AssetInterceptKind } })}
-          >
-            {TASK_RULE_KIND_OPTIONS.map((o) => (
-              <NativeSelectOption key={o.value} value={o.value}>
-                {o.label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <Input
-            className="h-7 min-w-56 flex-1 text-sm"
-            placeholder={placeholder}
-            value={newPattern}
-            onChange={(e) => dispatch({ type: "formChanged", patch: { pattern: e.target.value } })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void add();
-            }}
-            disabled={busy}
-          />
-          <Input
-            className="h-7 w-36 text-sm"
-            placeholder={t("Note (optional)")}
-            value={newNote}
-            onChange={(e) => dispatch({ type: "formChanged", patch: { note: e.target.value } })}
-            disabled={busy}
-          />
-          <Button size="sm" variant="outline" disabled={busy || !newPattern.trim()} onClick={() => void add()}>
-            <PlusIcon className="size-3.5" /> {t("Add")}
-          </Button>
-          {err && <span className="text-xs text-red-500">{err}</span>}
-        </div>
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
+            <NativeSelect
+              size="sm"
+              value={newAction}
+              onChange={(e) => dispatch({ type: "formChanged", patch: { action: e.target.value as "block" | "allow" } })}
+            >
+              <NativeSelectOption value="block">{t("Block")}</NativeSelectOption>
+              <NativeSelectOption value="allow">{t("Allow")}</NativeSelectOption>
+            </NativeSelect>
+            <NativeSelect
+              size="sm"
+              value={newKind}
+              onChange={(e) => dispatch({ type: "formChanged", patch: { kind: e.target.value as AssetInterceptKind } })}
+            >
+              {TASK_RULE_KIND_OPTIONS.map((o) => (
+                <NativeSelectOption key={o.value} value={o.value}>
+                  {o.label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <Input
+              className="h-7 min-w-56 flex-1 text-sm"
+              placeholder={placeholder}
+              value={newPattern}
+              onChange={(e) => dispatch({ type: "formChanged", patch: { pattern: e.target.value } })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void add();
+              }}
+              disabled={busy}
+            />
+            <Input
+              className="h-7 w-36 text-sm"
+              placeholder={t("Note (optional)")}
+              value={newNote}
+              onChange={(e) => dispatch({ type: "formChanged", patch: { note: e.target.value } })}
+              disabled={busy}
+            />
+            <Button size="sm" variant="outline" disabled={busy || !newPattern.trim()} onClick={() => void add()}>
+              <PlusIcon className="size-3.5" /> {t("Add")}
+            </Button>
+            {err && <span className="text-xs text-red-500">{err}</span>}
+          </div>
+        )}
         {/* Rule list */}
         {rules.length > 0 ? (
           <div className="flex flex-col gap-1.5">
             {rules.map((r) =>
-              editId === r.id ? (
+              isAdmin && editId === r.id ? (
                 <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
                   <NativeSelect
                     size="sm"
@@ -1572,25 +1581,33 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   {r.note && (
                     <span className="text-muted-foreground max-w-[120px] shrink-0 truncate text-xs">{r.note}</span>
                   )}
-                  <Switch checked={r.enabled} onCheckedChange={() => void toggle(r)} />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 shrink-0 px-1.5"
-                    disabled={busy}
-                    onClick={() => dispatch({ type: "editStarted", rule: r })}
-                  >
-                    <PencilIcon className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 shrink-0 px-1.5"
-                    disabled={busy}
-                    onClick={() => void remove(r)}
-                  >
-                    <Trash2Icon className="size-3.5 text-red-500" />
-                  </Button>
+                  {isAdmin ? (
+                    <>
+                      <Switch checked={r.enabled} onCheckedChange={() => void toggle(r)} />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 shrink-0 px-1.5"
+                        disabled={busy}
+                        onClick={() => dispatch({ type: "editStarted", rule: r })}
+                      >
+                        <PencilIcon className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 shrink-0 px-1.5"
+                        disabled={busy}
+                        onClick={() => void remove(r)}
+                      >
+                        <Trash2Icon className="size-3.5 text-red-500" />
+                      </Button>
+                    </>
+                  ) : (
+                    <Badge variant={r.enabled ? "secondary" : "outline"} className="shrink-0 text-xs">
+                      {r.enabled ? t("Enabled") : t("Disabled")}
+                    </Badge>
+                  )}
                 </div>
               ),
             )}

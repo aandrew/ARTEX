@@ -208,7 +208,7 @@ function FindingDetailInner() {
                 key={id}
                 findingId={id}
                 readOnly={finding.inherited || !isAdmin}
-                canOpenChat={isAdmin}
+                canOpenChat
                 onCompleted={load}
               />
               <Card>

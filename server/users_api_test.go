@@ -251,16 +251,22 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Non-admin (readonly) receives 403 on every /api/users* endpoint.
+	// Non-admin (readonly) may view the sanitized directory (GET /api/users,
+	// Phase 1 Tier A) without password hashes, and receives 403 on every mutating
+	// /api/users* endpoint.
 	w = doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-pass-1234"}`)
 	if w.Code != 200 {
 		t.Fatalf("login viewer: %d %s", w.Code, w.Body.String())
 	}
 	viewerTok := decodeToken(t, w)
+	if rec := doAuthedJSON(t, h, "GET", "/api/users", viewerTok, ""); rec.Code != 200 {
+		t.Errorf("readonly GET /api/users: status=%d want 200; body=%s", rec.Code, rec.Body.String())
+	} else if strings.Contains(rec.Body.String(), "password_hash") || strings.Contains(rec.Body.String(), "$2a$") {
+		t.Errorf("readonly GET /api/users leaked password hash: %s", rec.Body.String())
+	}
 	for _, tc := range []struct {
 		method, path, body string
 	}{
-		{"GET", "/api/users", ""},
 		{"POST", "/api/users", `{"username":"u2","password":"password-12345","role":"readonly"}`},
 		{"PATCH", fmt.Sprintf("/api/users/%d", admin1.ID), `{"role":"readonly"}`},
 		{"POST", fmt.Sprintf("/api/users/%d/reset-password", admin1.ID), `{"new_password":"password-12345"}`},

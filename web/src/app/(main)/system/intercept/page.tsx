@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -153,7 +154,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 const FOLLOW_ACTIVE = "0"; // profile_id 0 = follow the active/default profile
 
-function JudgeCard() {
+function JudgeCard({ isAdmin }: { isAdmin: boolean }) {
   const [state, dispatch] = React.useReducer(judgeCardReducer, initialJudgeCardState);
   const { cfg, profiles, loading, usage } = state;
   const saving = state.requests.save.pending;
@@ -189,10 +190,12 @@ function JudgeCard() {
   }, [cfg.enabled, loadUsage]);
 
   function patch(p: Partial<JudgeConfig>) {
+    if (!isAdmin) return;
     dispatch({ type: "configChanged", patch: p });
   }
 
   async function save() {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "save" });
     try {
       await api.interceptSetJudgeConfig(cfg);
@@ -206,6 +209,7 @@ function JudgeCard() {
   }
 
   async function restorePrompt() {
+    if (!isAdmin) return;
     // Clear the prompt and save → the server then returns the full built-in template, refilled into the input.
     dispatch({ type: "request/started", key: "save" });
     try {
@@ -245,7 +249,7 @@ function JudgeCard() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-xs text-muted-foreground">{cfg.enabled ? t("Enabled") : t("Disabled")}</span>
-          <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />
+          {isAdmin && <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />}
         </div>
       </div>
 
@@ -297,13 +301,16 @@ function JudgeCard() {
                     {t("The model decides ALLOW / ASK / DENY based on this; directly editable")}
                   </p>
                 </div>
-                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={restorePrompt} disabled={saving}>
-                  {t("Restore default template")}
-                </Button>
+                {isAdmin && (
+                  <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={restorePrompt} disabled={saving}>
+                    {t("Restore default template")}
+                  </Button>
+                )}
               </div>
               <Textarea
                 className="min-h-[22rem] flex-1 resize-none font-mono text-xs leading-relaxed"
                 value={cfg.prompt}
+                readOnly={!isAdmin}
                 onChange={(e) => patch({ prompt: e.target.value })}
                 placeholder={t("Leave empty to use the built-in template")}
                 spellCheck={false}
@@ -322,7 +329,11 @@ function JudgeCard() {
                   {t("Judge model and policy")}
                 </p>
                 <Field label={t("Approval model")}>
-                  <Select value={String(cfg.profile_id || 0)} onValueChange={(v) => patch({ profile_id: Number(v) })}>
+                  <Select
+                    value={String(cfg.profile_id || 0)}
+                    disabled={!isAdmin}
+                    onValueChange={(v) => patch({ profile_id: Number(v) })}
+                  >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -337,7 +348,11 @@ function JudgeCard() {
                   </Select>
                 </Field>
                 <Field label={t("Judge mode")}>
-                  <Select value={cfg.mode ?? "closed"} onValueChange={(v) => patch({ mode: v as JudgeConfig["mode"] })}>
+                  <Select
+                    value={cfg.mode ?? "closed"}
+                    disabled={!isAdmin}
+                    onValueChange={(v) => patch({ mode: v as JudgeConfig["mode"] })}
+                  >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -354,6 +369,7 @@ function JudgeCard() {
                     type="number"
                     min={1}
                     value={cfg.timeout_seconds}
+                    disabled={!isAdmin}
                     onChange={(e) => {
                       const n = parseInt(e.target.value, 10);
                       if (n > 0) patch({ timeout_seconds: n });
@@ -363,6 +379,7 @@ function JudgeCard() {
                 <Field label={t("When the model fails (error / timeout / unparsable)")}>
                   <Select
                     value={cfg.fail_action}
+                    disabled={!isAdmin}
                     onValueChange={(v) => patch({ fail_action: v as JudgeConfig["fail_action"] })}
                   >
                     <SelectTrigger>
@@ -388,6 +405,7 @@ function JudgeCard() {
                     type="number"
                     min={5}
                     value={cfg.ask_timeout_seconds}
+                    disabled={!isAdmin}
                     onChange={(e) => {
                       const n = parseInt(e.target.value, 10);
                       if (n > 0) patch({ ask_timeout_seconds: n });
@@ -397,6 +415,7 @@ function JudgeCard() {
                 <Field label={t("Default action after timeout")}>
                   <Select
                     value={cfg.ask_timeout_action}
+                    disabled={!isAdmin}
                     onValueChange={(v) => patch({ ask_timeout_action: v as JudgeConfig["ask_timeout_action"] })}
                   >
                     <SelectTrigger>
@@ -414,11 +433,13 @@ function JudgeCard() {
         </div>
       )}
 
-      <div className="flex justify-end">
-        <Button size="sm" onClick={save} disabled={saving || loading}>
-          {saving ? t("Saving…") : t("Save config")}
-        </Button>
-      </div>
+      {isAdmin && (
+        <div className="flex justify-end">
+          <Button size="sm" onClick={save} disabled={saving || loading}>
+            {saving ? t("Saving…") : t("Save config")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -426,6 +447,7 @@ function JudgeCard() {
 // ---- page ----
 
 export default function InterceptPage() {
+  const isAdmin = useIsAdmin();
   const [tab, setTab] = useQueryState("tab", "rules", ["rules", "judge"]);
   const [state, dispatch] = React.useReducer(interceptPageReducer, initialInterceptPageState);
   const { items: rules } = state.list;
@@ -488,6 +510,7 @@ export default function InterceptPage() {
   }
 
   async function handleSave() {
+    if (!isAdmin) return;
     if (!form.name.trim()) {
       toast.error(t("Name cannot be empty"));
       return;
@@ -515,6 +538,7 @@ export default function InterceptPage() {
   }
 
   async function handleDelete(id: number) {
+    if (!isAdmin) return;
     try {
       await api.deleteInterceptRule(id);
       toast.success(t("Rule deleted"));
@@ -525,6 +549,7 @@ export default function InterceptPage() {
   }
 
   async function handleToggle(rule: InterceptRule) {
+    if (!isAdmin) return;
     try {
       await api.toggleInterceptRule(rule.id, !rule.enabled);
       void load();
@@ -536,6 +561,7 @@ export default function InterceptPage() {
   // ---- scope handlers ----
 
   async function openScope() {
+    if (!isAdmin) return;
     dispatch({ type: "scopeOpenChanged", open: true });
     dispatch({ type: "request/started", key: "scopeLoad" });
     try {
@@ -549,6 +575,7 @@ export default function InterceptPage() {
   }
 
   async function saveScope() {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "scopeSave" });
     try {
       await api.interceptSetToolConfig([...enabledTools]);
@@ -604,15 +631,17 @@ export default function InterceptPage() {
             </>
           )}
         </div>
-        <Button
-          variant={scopeTools.length === 0 ? "default" : "outline"}
-          size="sm"
-          className="shrink-0"
-          onClick={openScope}
-        >
-          <ListFilterIcon className="h-4 w-4" />
-          {t("Adjust scope")}
-        </Button>
+        {isAdmin && (
+          <Button
+            variant={scopeTools.length === 0 ? "default" : "outline"}
+            size="sm"
+            className="shrink-0"
+            onClick={openScope}
+          >
+            <ListFilterIcon className="h-4 w-4" />
+            {t("Adjust scope")}
+          </Button>
+        )}
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="flex-1">
@@ -627,10 +656,12 @@ export default function InterceptPage() {
             <p className="text-xs text-muted-foreground">
               {t("Rules are matched one by one in priority order (higher numbers first); the first match wins")}
             </p>
-            <Button onClick={() => dispatch({ type: "newRuleOpened" })} size="sm" className="shrink-0">
-              <PlusIcon className="h-4 w-4" />
-              {t("Create rule")}
-            </Button>
+            {isAdmin && (
+              <Button onClick={() => dispatch({ type: "newRuleOpened" })} size="sm" className="shrink-0">
+                <PlusIcon className="h-4 w-4" />
+                {t("Create rule")}
+              </Button>
+            )}
           </div>
 
           <Card>
@@ -641,10 +672,12 @@ export default function InterceptPage() {
                 <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
                   <ShieldAlertIcon className="h-8 w-8 text-muted-foreground/40" />
                   <p className="text-sm text-muted-foreground">{t("No rules yet")}</p>
-                  <Button size="sm" variant="outline" onClick={() => dispatch({ type: "newRuleOpened" })}>
-                    <PlusIcon className="h-4 w-4" />
-                    {t("Create the first rule")}
-                  </Button>
+                  {isAdmin && (
+                    <Button size="sm" variant="outline" onClick={() => dispatch({ type: "newRuleOpened" })}>
+                      <PlusIcon className="h-4 w-4" />
+                      {t("Create the first rule")}
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <Table>
@@ -657,7 +690,7 @@ export default function InterceptPage() {
                       <TableHead>{t("Pattern")}</TableHead>
                       <TableHead className="w-[72px]">{t("Policy")}</TableHead>
                       <TableHead className="w-[64px] text-center">{t("Enabled")}</TableHead>
-                      <TableHead className="w-[80px]" />
+                      {isAdmin && <TableHead className="w-[80px]" />}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -690,28 +723,36 @@ export default function InterceptPage() {
                           <ActionBadge action={rule.action} />
                         </TableCell>
                         <TableCell className="text-center">
-                          <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
+                          {isAdmin ? (
+                            <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
+                          ) : (
+                            <Badge variant={rule.enabled ? "secondary" : "outline"}>
+                              {rule.enabled ? t("Enabled") : t("Disabled")}
+                            </Badge>
+                          )}
                         </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-0.5">
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7"
-                              onClick={() => dispatch({ type: "editRuleOpened", rule })}
-                            >
-                              <PencilIcon className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-destructive hover:text-destructive"
-                              onClick={() => handleDelete(rule.id)}
-                            >
-                              <Trash2Icon className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </TableCell>
+                        {isAdmin && (
+                          <TableCell>
+                            <div className="flex items-center justify-end gap-0.5">
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                onClick={() => dispatch({ type: "editRuleOpened", rule })}
+                              >
+                                <PencilIcon className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive hover:text-destructive"
+                                onClick={() => handleDelete(rule.id)}
+                              >
+                                <Trash2Icon className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -723,12 +764,13 @@ export default function InterceptPage() {
 
         {/* ---- tab: model config ---- */}
         <TabsContent value="judge" className="mt-4">
-          <JudgeCard />
+          <JudgeCard isAdmin={isAdmin} />
         </TabsContent>
       </Tabs>
 
       {/* ---- editor sheet ---- */}
-      <Sheet open={open} onOpenChange={(next) => dispatch({ type: "editorChanged", patch: { open: next } })}>
+      {isAdmin && (
+        <Sheet open={open} onOpenChange={(next) => dispatch({ type: "editorChanged", patch: { open: next } })}>
         <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
           <SheetHeader className="border-b px-6 py-4">
             <SheetTitle>{editing ? t("Edit rule") : t("Create rule")}</SheetTitle>
@@ -922,10 +964,12 @@ export default function InterceptPage() {
             </Button>
           </SheetFooter>
         </SheetContent>
-      </Sheet>
+        </Sheet>
+      )}
 
       {/* ---- scope dialog ---- */}
-      <Dialog open={scopeOpen} onOpenChange={(next) => dispatch({ type: "scopeOpenChanged", open: next })}>
+      {isAdmin && (
+        <Dialog open={scopeOpen} onOpenChange={(next) => dispatch({ type: "scopeOpenChanged", open: next })}>
         <DialogContent
           className="sm:max-w-lg flex flex-col overflow-hidden p-0 gap-0"
           style={{ maxHeight: "min(80vh, 560px)" }}
@@ -990,7 +1034,8 @@ export default function InterceptPage() {
             </Button>
           </div>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
     </div>
   );
 }

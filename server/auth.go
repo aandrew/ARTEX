@@ -64,6 +64,11 @@ func requestPrincipalFromCtx(r *http.Request) (principal, bool) {
 	return p, ok
 }
 
+func callerIsAdmin(r *http.Request) bool {
+	p, ok := requestPrincipalFromCtx(r)
+	return ok && p.Role == db.RoleAdmin
+}
+
 func withPrincipal(r *http.Request, p principal) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), principalCtxKey{}, p))
 }

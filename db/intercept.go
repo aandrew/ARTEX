@@ -205,11 +205,24 @@ func (d *DB) ListPendingIntercepts() ([]InterceptPending, error) {
 	return out, rows.Err()
 }
 
-// GetInterceptPending returns one pending record (nil if absent).
+// GetInterceptPending returns one record by id regardless of status (nil if absent).
 func (d *DB) GetInterceptPending(id int64) (*InterceptPending, error) {
 	var p InterceptPending
 	err := scanInterceptPending(
 		d.QueryRow(`SELECT `+interceptPendingCols+` FROM intercept_pending WHERE id=$1`, id),
+		&p,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return &p, err
+}
+
+// GetPendingInterceptByID returns one unresolved (status='pending') record (nil if absent or already decided).
+func (d *DB) GetPendingInterceptByID(id int64) (*InterceptPending, error) {
+	var p InterceptPending
+	err := scanInterceptPending(
+		d.QueryRow(`SELECT `+interceptPendingCols+` FROM intercept_pending WHERE id=$1 AND status='pending'`, id),
 		&p,
 	)
 	if err == sql.ErrNoRows {
@@ -326,9 +339,9 @@ func (d *DB) ListAllInterceptsPage(page, size int, filter InterceptApprovalFilte
 	return d.listInterceptsPage("", page, size, filter)
 }
 
-// ListTaskIntercepts returns all intercept_pending rows for a specific task (newest first).
+// ListTaskIntercepts returns up to 200 intercept_pending rows for a specific task (newest first).
 func (d *DB) ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error) {
-	rows, err := d.Query(approvalRowSelect+` WHERE ip.task_id=$1 ORDER BY ip.created_at DESC`, taskID)
+	rows, err := d.Query(approvalRowSelect+` WHERE ip.task_id=$1 ORDER BY ip.created_at DESC LIMIT 200`, taskID)
 	if err != nil {
 		return nil, err
 	}

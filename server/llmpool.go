@@ -366,6 +366,10 @@ type LLMPoolMemberStatus struct {
 // on, the resolved chain order, and each profile's breaker state. Excluded
 // profiles are listed too (flagged), so the user can see why one isn't in line.
 func (s *Server) llmPoolStatus() map[string]any {
+	return s.llmPoolStatusForRole(true)
+}
+
+func (s *Server) llmPoolStatusForRole(isAdmin bool) map[string]any {
 	out := map[string]any{
 		"enabled":       false,
 		"bind_fallback": false,
@@ -392,7 +396,9 @@ func (s *Server) llmPoolStatus() map[string]any {
 			ProfileID: i64s(p.ID), Name: p.Name, Model: p.Model, Format: p.Format,
 			Priority: p.Priority, Active: p.IsDefault, Excluded: p.PoolExclude,
 			State: "ok", Fails: st.Fails, Trips: st.Trips,
-			LastError: st.LastError,
+		}
+		if isAdmin {
+			m.LastError = st.LastError
 		}
 		if st.Open() {
 			m.State = "tripped"

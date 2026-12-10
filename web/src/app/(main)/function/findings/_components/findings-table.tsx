@@ -376,26 +376,13 @@ export function FindingsTable({
                 </TableCell>
                 <TableCell onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-1">
-                    {retest && effectiveIsAdmin ? (
+                    {retest ? (
                       <Button asChild size="sm" variant="ghost">
                         <Link href={`/chat?c=${retest.conversation_id}`} title={t("View the retest in progress")}>
                           <Spinner data-icon="inline-start" />
                           {t("Retesting")}
                         </Link>
                       </Button>
-                    ) : null}
-                    {retest && !effectiveIsAdmin ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className="inline-flex">
-                            <Button size="sm" variant="ghost" disabled>
-                              <Spinner data-icon="inline-start" />
-                              {t("Retesting")}
-                            </Button>
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent>{t("Live retest chat is admin-only")}</TooltipContent>
-                      </Tooltip>
                     ) : null}
                     {effectiveIsAdmin && !retest && f.finding_id && !f.inherited ? (
                       <Button

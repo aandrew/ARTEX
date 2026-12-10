@@ -579,6 +579,12 @@ RETURNING id, created_at`, s.expID, audit.NodeID, utf8Clean(audit.Worker), utf8C
 // filter/everything). The result is ordered by severity descending, then time
 // descending, matching the grouping order of the "export summary report".
 func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, error) {
+	return d.ListFindingsForExportLimited(f, ids, 0)
+}
+
+// ListFindingsForExportLimited behaves like ListFindingsForExport but caps the
+// returned rows at limit when limit > 0.
+func (d *DB) ListFindingsForExportLimited(f FindingFilter, ids []int64, limit int) ([]*DBFinding, error) {
 	const order = `ORDER BY CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC`
 	cols := findingSelectCols + `, COALESCE(f.report, '')`
 
@@ -606,6 +612,10 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 			LEFT JOIN tasks t ON f.task_id = t.id` + where + `
 			` + order
 		args = wargs
+	}
+	if limit > 0 {
+		args = append(args, limit)
+		q += fmt.Sprintf(` LIMIT $%d`, len(args))
 	}
 
 	rows, err := d.Query(q, args...)

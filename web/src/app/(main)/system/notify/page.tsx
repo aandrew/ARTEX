@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -52,6 +53,7 @@ function limitInvalid(raw: string, max: number): boolean {
 // _components/channel-form.tsx, and the delivery log in _components/delivery-list.tsx —
 // they are split out because each stays readable on its own, whereas crammed into one file this page neared 1100 lines.
 export default function NotifyPage() {
+  const isAdmin = useIsAdmin();
   const [state, dispatch] = React.useReducer(notifyPageReducer, emptyForm("dingtalk"), initNotifyPageState);
   const { meta, channels } = state;
   const [tab, setTab] = useQueryState("tab", "channels", ["channels", "deliveries"]);
@@ -83,11 +85,14 @@ export default function NotifyPage() {
       .catch((e) => toast.error(t("Failed to load message limits: {error}", { error: (e as Error).message })));
     // Channel-list load failures must be reported: failing silently would render as "no channels at all",
     // and users would think their config was lost — scarier than a straight-up error.
-    api
-      .notifyChannels()
-      .then((channels) => dispatch({ type: "channelsLoaded", channels }))
-      .catch((e) => toast.error(t("Failed to load channels: {error}", { error: (e as Error).message })));
-  }, []);
+    // GET /api/notify/channels stays admin-only (contains channel secrets/webhooks).
+    if (isAdmin) {
+      api
+        .notifyChannels()
+        .then((channels) => dispatch({ type: "channelsLoaded", channels }))
+        .catch((e) => toast.error(t("Failed to load channels: {error}", { error: (e as Error).message })));
+    }
+  }, [isAdmin]);
   React.useEffect(() => {
     load();
   }, [load]);
@@ -153,6 +158,7 @@ export default function NotifyPage() {
   }
 
   async function saveForm() {
+    if (!isAdmin) return;
     if (!form.name.trim()) {
       toast.error(t("Please fill in a channel name"));
       return;
@@ -186,7 +192,7 @@ export default function NotifyPage() {
   }
 
   async function testChannel() {
-    if (!editing) return;
+    if (!isAdmin || !editing) return;
     dispatch({ type: "request/started", key: "test" });
     try {
       const r = await api.notifyTestChannel(editing.id);
@@ -200,6 +206,7 @@ export default function NotifyPage() {
   }
 
   async function removeChannel(ch: NotificationChannel) {
+    if (!isAdmin) return;
     try {
       await api.notifyDeleteChannel(ch.id);
       toast.success(t("Deleted: {name}", { name: ch.name }));
@@ -211,6 +218,7 @@ export default function NotifyPage() {
   }
 
   async function toggleEnabled(ch: NotificationChannel) {
+    if (!isAdmin) return;
     try {
       await api.notifyUpdateChannel(ch.id, { enabled: !ch.enabled });
       load();
@@ -220,6 +228,7 @@ export default function NotifyPage() {
   }
 
   async function toggleGlobal(on: boolean) {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "globalSave" });
     try {
       await api.setSettings({ notify_enabled: on });
@@ -233,6 +242,7 @@ export default function NotifyPage() {
   }
 
   async function saveGlobal() {
+    if (!isAdmin) return;
     // Checked before anything is sent: the backend applies the fields of one PUT in order,
     // so a 400 on a limit would leave the URL and digest interval already saved.
     if (limitInvalid(summaryMax, SUMMARY_LIMIT_MAX)) {
@@ -282,7 +292,7 @@ export default function NotifyPage() {
             <span className="text-muted-foreground">{t("Master switch")}</span>
             <Switch
               checked={meta.enabled}
-              disabled={globalSaving}
+              disabled={!isAdmin || globalSaving}
               onCheckedChange={toggleGlobal}
               aria-label={t("Push master switch")}
             />
@@ -325,6 +335,7 @@ export default function NotifyPage() {
               id="n-base"
               placeholder="https://artex.example.com"
               value={baseURL}
+              disabled={!isAdmin}
               onChange={(e) => dispatch({ type: "globalsChanged", patch: { baseURL: e.target.value } })}
             />
             <p className="text-muted-foreground text-xs">
@@ -340,6 +351,7 @@ export default function NotifyPage() {
               max={1440}
               placeholder="30"
               value={digestMin}
+              disabled={!isAdmin}
               onChange={(e) => dispatch({ type: "globalsChanged", patch: { digestMin: e.target.value } })}
             />
             <p className="text-muted-foreground text-xs">{t('Only applies to channels in "digest" mode.')}</p>
@@ -354,6 +366,7 @@ export default function NotifyPage() {
               step={1}
               placeholder="120"
               value={summaryMax}
+              disabled={!isAdmin}
               onChange={(e) => dispatch({ type: "globalsChanged", patch: { summaryMax: e.target.value } })}
               aria-invalid={limitInvalid(summaryMax, SUMMARY_LIMIT_MAX)}
             />
@@ -371,6 +384,7 @@ export default function NotifyPage() {
               step={1}
               placeholder="3"
               value={assetsMax}
+              disabled={!isAdmin}
               onChange={(e) => dispatch({ type: "globalsChanged", patch: { assetsMax: e.target.value } })}
               aria-invalid={limitInvalid(assetsMax, ASSETS_LIMIT_MAX)}
             />
@@ -380,15 +394,18 @@ export default function NotifyPage() {
               })}
             </p>
           </div>
-          <div className="sm:col-span-2">
-            <Button onClick={saveGlobal} disabled={globalSaving}>
-              {t("Save global settings")}
-            </Button>
-          </div>
+          {isAdmin && (
+            <div className="sm:col-span-2">
+              <Button onClick={saveGlobal} disabled={globalSaving}>
+                {t("Save global settings")}
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
+      {isAdmin ? (
+        <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
         <TabsList>
           <TabsTrigger value="channels">{t("Channels")}</TabsTrigger>
           <TabsTrigger value="deliveries">{t("Delivery log")}</TabsTrigger>
@@ -460,9 +477,17 @@ export default function NotifyPage() {
         <TabsContent value="deliveries">
           <DeliveryList channels={channels} />
         </TabsContent>
-      </Tabs>
+        </Tabs>
+      ) : (
+        <Card>
+          <CardContent className="py-6 text-sm text-muted-foreground">
+            {t("Notification channel configurations and delivery records are visible to administrators only.")}
+          </CardContent>
+        </Card>
+      )}
 
-      <Sheet open={open} onOpenChange={(next) => dispatch({ type: "editorOpenChanged", open: next })}>
+      {isAdmin && (
+        <Sheet open={open} onOpenChange={(next) => dispatch({ type: "editorOpenChanged", open: next })}>
         <SheetContent side="right" className="w-full data-[side=right]:sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{editing ? editing.name : t("Add notification channel")}</SheetTitle>
@@ -663,7 +688,8 @@ export default function NotifyPage() {
             </div>
           </div>
         </SheetContent>
-      </Sheet>
+        </Sheet>
+      )}
     </div>
   );
 }

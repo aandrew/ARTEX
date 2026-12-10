@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { statusMeta, toneClasses } from "@/lib/status";
@@ -19,6 +20,7 @@ import { deliveryListReducer, initialDeliveryListState } from "../_state/deliver
 
 // DeliveryList is the delivery records table: filterable by channel and state, with manual retry for failed items.
 export function DeliveryList({ channels }: { channels: NotificationChannel[] }) {
+  const isAdmin = useIsAdmin();
   const [listState, dispatch] = React.useReducer(deliveryListReducer, initialDeliveryListState);
   const { channelID, state } = listState.filters;
   const { page, size: pageSize } = listState.pagination;
@@ -37,6 +39,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
   }, [load]);
 
   async function retry(id: number) {
+    if (!isAdmin) return;
     try {
       await api.notifyRetryDelivery(id);
       toast.success(t("Re-queued"));
@@ -103,13 +106,13 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
               <TableHead className="w-24">{t("Status")}</TableHead>
               <TableHead className="w-16">{t("Attempts")}</TableHead>
               <TableHead>{t("Error")}</TableHead>
-              <TableHead className="w-20" />
+              {isAdmin && <TableHead className="w-20" />}
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-muted-foreground py-8 text-center">
+                <TableCell colSpan={isAdmin ? 7 : 6} className="text-muted-foreground py-8 text-center">
                   {loading ? t("Loading…") : t("No delivery records")}
                 </TableCell>
               </TableRow>
@@ -140,14 +143,16 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
                   </TableCell>
                   <TableCell className="text-muted-foreground text-sm">{d.attempts}</TableCell>
                   <TableCell className="text-muted-foreground max-w-md text-xs break-all">{d.last_error}</TableCell>
-                  <TableCell>
-                    {/* Only failed/skipped items get a retry button: re-sending a delivered one would duplicate the push. */}
-                    {(d.state === "failed" || d.state === "skipped") && (
-                      <Button size="sm" variant="outline" onClick={() => retry(d.id)}>
-                        <RotateCcwIcon /> {t("Retry")}
-                      </Button>
-                    )}
-                  </TableCell>
+                  {isAdmin && (
+                    <TableCell>
+                      {/* Only failed/skipped items get a retry button: re-sending a delivered one would duplicate the push. */}
+                      {(d.state === "failed" || d.state === "skipped") && (
+                        <Button size="sm" variant="outline" onClick={() => retry(d.id)}>
+                          <RotateCcwIcon /> {t("Retry")}
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))
             )}

@@ -17,6 +17,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -128,12 +129,14 @@ function ToolEditor({
   tool,
   agents,
   captureOn,
+  isAdmin,
   onSaved,
   onClose,
 }: {
   tool: Tool;
   agents: Agent[];
   captureOn: boolean;
+  isAdmin: boolean;
   onSaved: () => void;
   onClose: () => void;
 }) {
@@ -146,6 +149,7 @@ function ToolEditor({
   const saving = state.requests.save.pending;
 
   async function save() {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "save" });
     try {
       await api.saveTool(tool.key, {
@@ -164,6 +168,7 @@ function ToolEditor({
     }
   }
   async function reset() {
+    if (!isAdmin) return;
     try {
       await api.resetTool(tool.key);
       toast.success(t('Restored "{key}" to the code default', { key: tool.key }));
@@ -205,8 +210,10 @@ function ToolEditor({
                   <Checkbox
                     aria-label={ag.name}
                     checked={bound.includes(ag.key)}
-                    disabled={trafficGated}
-                    onCheckedChange={() => dispatch({ type: "agentToggled", agent: ag.key })}
+                    disabled={!isAdmin || trafficGated}
+                    onCheckedChange={() => {
+                      if (isAdmin) dispatch({ type: "agentToggled", agent: ag.key });
+                    }}
                   />
                   {ag.name}
                   <span className="text-muted-foreground font-mono text-xs">{ag.key}</span>
@@ -218,7 +225,10 @@ function ToolEditor({
           <div className="flex items-center gap-2">
             <Switch
               checked={enabled}
-              onCheckedChange={(v) => dispatch({ type: "formFieldChanged", patch: { enabled: v } })}
+              disabled={!isAdmin}
+              onCheckedChange={(v) => {
+                if (isAdmin) dispatch({ type: "formFieldChanged", patch: { enabled: v } });
+              }}
               id={`en-${tool.key}`}
             />
             <Label htmlFor={`en-${tool.key}`} className="text-sm">
@@ -234,14 +244,19 @@ function ToolEditor({
             className="font-mono text-xs"
             rows={6}
             value={description}
-            onChange={(e) => dispatch({ type: "formFieldChanged", patch: { description: e.target.value } })}
+            readOnly={!isAdmin}
+            onChange={(e) => {
+              if (isAdmin) dispatch({ type: "formFieldChanged", patch: { description: e.target.value } });
+            }}
           />
         </div>
 
         {/* params */}
         <div className="grid gap-2">
           <Label className="text-muted-foreground text-xs">
-            {t("Parameters (name / type / required are read-only; description and default are editable)")}
+            {isAdmin
+              ? t("Parameters (name / type / required are read-only; description and default are editable)")
+              : t("Parameters")}
           </Label>
           {rows.length === 0 && <span className="text-muted-foreground text-xs">{t("(no parameters)")}</span>}
           {rows.map((r, i) => (
@@ -270,7 +285,10 @@ function ToolEditor({
                   <Input
                     className="text-xs"
                     value={r.description}
-                    onChange={(e) => dispatch({ type: "rowChanged", index: i, patch: { description: e.target.value } })}
+                    readOnly={!isAdmin}
+                    onChange={(e) => {
+                      if (isAdmin) dispatch({ type: "rowChanged", index: i, patch: { description: e.target.value } });
+                    }}
                   />
                 </div>
                 <div className="grid gap-1">
@@ -278,9 +296,11 @@ function ToolEditor({
                   <Input
                     className="text-xs"
                     placeholder={r.scalar ? t("(empty = no default)") : t("scalars only")}
-                    disabled={!r.scalar}
+                    disabled={!isAdmin || !r.scalar}
                     value={r.defaultStr}
-                    onChange={(e) => dispatch({ type: "rowChanged", index: i, patch: { defaultStr: e.target.value } })}
+                    onChange={(e) => {
+                      if (isAdmin) dispatch({ type: "rowChanged", index: i, patch: { defaultStr: e.target.value } });
+                    }}
                   />
                 </div>
               </div>
@@ -289,15 +309,19 @@ function ToolEditor({
         </div>
       </div>
 
-      <Separator className="mt-4" />
-      <div className="flex flex-wrap gap-2 p-4">
-        <Button size="sm" onClick={save} disabled={saving}>
-          <SaveIcon /> {t("Save")}
-        </Button>
-        <Button size="sm" variant="outline" onClick={reset}>
-          <RotateCcwIcon /> {t("Restore defaults")}
-        </Button>
-      </div>
+      {isAdmin && (
+        <>
+          <Separator className="mt-4" />
+          <div className="flex flex-wrap gap-2 p-4">
+            <Button size="sm" onClick={save} disabled={saving}>
+              <SaveIcon /> {t("Save")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={reset}>
+              <RotateCcwIcon /> {t("Restore defaults")}
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -355,6 +379,7 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
 }
 
 export default function ToolsPage() {
+  const isAdmin = useIsAdmin();
   const [tab, setTab] = useQueryState("tab", "system", ["system", "custom"]);
   const [state, dispatch] = React.useReducer(toolsPageReducer, initialToolsPageState);
   const { tools, agents, captureOn } = state.data;
@@ -474,9 +499,11 @@ export default function ToolsPage() {
                         )}
                   </CardDescription>
                 </div>
-                <Button size="sm" onClick={() => dispatch({ type: "customToolCreateStarted" })}>
-                  <PlusIcon /> {t("Create custom tool")}
-                </Button>
+                {isAdmin && (
+                  <Button size="sm" onClick={() => dispatch({ type: "customToolCreateStarted" })}>
+                    <PlusIcon /> {t("Create custom tool")}
+                  </Button>
+                )}
               </div>
             </CardHeader>
             <CardContent>
@@ -484,7 +511,9 @@ export default function ToolsPage() {
                 <p className="text-muted-foreground py-6 text-center text-sm">
                   {query.trim()
                     ? t("No matching custom tools")
-                    : t("(no custom tools yet; click 'Create custom tool' in the top right)")}
+                    : isAdmin
+                      ? t("(no custom tools yet; click 'Create custom tool' in the top right)")
+                      : t("(no custom tools yet)")}
                 </p>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -504,13 +533,18 @@ export default function ToolsPage() {
             <>
               <SheetHeader className="px-4">
                 <SheetTitle className="font-mono">{selected.key}</SheetTitle>
-                <SheetDescription>{t("Edit the description, parameter defaults and agent bindings")}</SheetDescription>
+                <SheetDescription>
+                  {isAdmin
+                    ? t("Edit the description, parameter defaults and agent bindings")
+                    : t("Description, parameter defaults and agent bindings")}
+                </SheetDescription>
               </SheetHeader>
               <ToolEditor
                 key={selected.key}
                 tool={selected}
                 agents={agents}
                 captureOn={captureOn}
+                isAdmin={isAdmin}
                 onSaved={reload}
                 onClose={() => dispatch({ type: "toolEditorClosed" })}
               />
@@ -520,8 +554,9 @@ export default function ToolsPage() {
       </Sheet>
 
       <CustomToolDialog
-        edit={customEdit}
+        edit={!isAdmin && customEdit === "new" ? null : customEdit}
         agents={agents}
+        isAdmin={isAdmin}
         onClose={() => dispatch({ type: "customEditorClosed" })}
         onSaved={() => {
           dispatch({ type: "customEditorClosed" });
@@ -537,11 +572,13 @@ export default function ToolsPage() {
 function CustomToolDialog({
   edit,
   agents,
+  isAdmin,
   onClose,
   onSaved,
 }: {
   edit: Tool | "new" | null;
   agents: Agent[];
+  isAdmin: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -586,6 +623,7 @@ function CustomToolDialog({
   }
 
   async function save() {
+    if (!isAdmin) return;
     if (isNew && !/^[a-z][a-z0-9_]*$/.test(key.trim())) {
       toast.error(t("key must start with a lowercase letter and contain only lowercase letters/digits/underscores"));
       return;
@@ -636,7 +674,7 @@ function CustomToolDialog({
     }
   }
   async function del() {
-    if (!tool) return;
+    if (!isAdmin || !tool) return;
     try {
       await api.deleteCustomTool(tool.key);
       toast.success(t("Deleted"));
@@ -648,6 +686,7 @@ function CustomToolDialog({
   // runTest dry-runs the CURRENT form (unsaved) with the sample params, so a
   // template/script/request can be debugged before saving.
   async function runTest() {
+    if (!isAdmin) return;
     let params: Record<string, unknown> = {};
     if (paramsText.trim()) {
       try {
@@ -684,7 +723,9 @@ function CustomToolDialog({
         className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
       >
         <SheetHeader className="px-4">
-          <SheetTitle>{isNew ? t("Create custom tool") : t("Edit {key}", { key: tool?.key ?? "" })}</SheetTitle>
+          <SheetTitle>
+            {isNew ? t("Create custom tool") : isAdmin ? t("Edit {key}", { key: tool?.key ?? "" }) : (tool?.key ?? "")}
+          </SheetTitle>
           <SheetDescription>
             {t(
               "shell = a bash environment declaration (name + description only, telling the model bash is available); command/script/http need an execution spec.",
@@ -699,18 +740,25 @@ function CustomToolDialog({
               className="font-mono"
               placeholder={t("e.g. nmap_scan")}
               value={key}
-              disabled={!isNew}
+              disabled={!isAdmin || !isNew}
               onChange={(e) => setField({ key: e.target.value })}
             />
           </div>
           <div className="grid gap-1.5">
             <Label className="text-xs">{t("Description (sent to the model)")}</Label>
-            <Textarea rows={2} value={description} onChange={(e) => setField({ description: e.target.value })} />
+            <Textarea
+              rows={2}
+              value={description}
+              readOnly={!isAdmin}
+              onChange={(e) => {
+                if (isAdmin) setField({ description: e.target.value });
+              }}
+            />
           </div>
 
           <div className="grid gap-1.5">
             <Label className="text-xs">{t("Type")}</Label>
-            <Select value={kind} onValueChange={(v) => setField({ kind: v as CustomToolKind })}>
+            <Select value={kind} disabled={!isAdmin} onValueChange={(v) => setField({ kind: v as CustomToolKind })}>
               <SelectTrigger className="w-56">
                 <SelectValue />
               </SelectTrigger>
@@ -730,7 +778,7 @@ function CustomToolDialog({
             )}
           </div>
 
-          {kind === "command" && (
+          {isAdmin && kind === "command" && (
             <div className="grid gap-1.5">
               <Label className="text-xs">
                 {t("Command template (placeholder {param}, e.g. nmap -p {ports} {target})")}
@@ -743,7 +791,7 @@ function CustomToolDialog({
               />
             </div>
           )}
-          {kind === "script" && (
+          {isAdmin && kind === "script" && (
             <div className="grid gap-1.5">
               <Label className="text-xs">
                 {t('Python body (params arrive via stdin JSON / os.environ["TOOL_X"])')}
@@ -757,7 +805,7 @@ function CustomToolDialog({
               />
             </div>
           )}
-          {kind === "http" && (
+          {isAdmin && kind === "http" && (
             <div className="grid gap-2">
               <div className="flex gap-2">
                 <div className="grid gap-1.5">
@@ -813,7 +861,7 @@ function CustomToolDialog({
             </div>
           )}
 
-          {kind !== "shell" && (
+          {isAdmin && kind !== "shell" && (
             <div className="flex items-center gap-3">
               <div className="grid gap-1.5">
                 <Label className="text-xs">{t("Timeout (ms, empty = default)")}</Label>
@@ -838,8 +886,11 @@ function CustomToolDialog({
                 className="font-mono text-xs"
                 rows={4}
                 value={schemaText}
+                readOnly={!isAdmin}
                 placeholder={'{"type":"object","properties":{"target":{"type":"string"}},"required":["target"]}'}
-                onChange={(e) => setField({ schemaText: e.target.value })}
+                onChange={(e) => {
+                  if (isAdmin) setField({ schemaText: e.target.value });
+                }}
               />
             </div>
           )}
@@ -852,7 +903,10 @@ function CustomToolDialog({
                   <Checkbox
                     aria-label={a.name}
                     checked={bound.includes(a.key)}
-                    onCheckedChange={() => dispatch({ type: "agentToggled", agent: a.key })}
+                    disabled={!isAdmin}
+                    onCheckedChange={() => {
+                      if (isAdmin) dispatch({ type: "agentToggled", agent: a.key });
+                    }}
                   />
                   {a.name}
                   <span className="text-muted-foreground font-mono text-xs">{a.key}</span>
@@ -863,7 +917,14 @@ function CustomToolDialog({
 
           <div className="flex items-center gap-6">
             <div className="flex items-center gap-2 text-sm">
-              <Switch aria-label={t("Enable")} checked={enabled} onCheckedChange={(v) => setField({ enabled: v })} />
+              <Switch
+                aria-label={t("Enable")}
+                checked={enabled}
+                disabled={!isAdmin}
+                onCheckedChange={(v) => {
+                  if (isAdmin) setField({ enabled: v });
+                }}
+              />
               {t("Enable")}
             </div>
             {kind !== "shell" && (
@@ -871,14 +932,17 @@ function CustomToolDialog({
                 <Switch
                   aria-label={t("deferred (enable only for many rarely-used tools)")}
                   checked={deferred}
-                  onCheckedChange={(v) => setField({ deferred: v })}
+                  disabled={!isAdmin}
+                  onCheckedChange={(v) => {
+                    if (isAdmin) setField({ deferred: v });
+                  }}
                 />
                 {t("deferred (enable only for many rarely-used tools)")}
               </div>
             )}
           </div>
 
-          {kind !== "shell" && (
+          {isAdmin && kind !== "shell" && (
             <div className="grid gap-1.5 rounded-md border p-3">
               <Label className="text-xs font-medium">{t("Test run (uses the current form, nothing is saved)")}</Label>
               <Textarea
@@ -907,17 +971,21 @@ function CustomToolDialog({
           )}
         </div>
 
-        <Separator />
-        <div className="flex items-center gap-2 p-4">
-          <Button size="sm" onClick={save} disabled={saving}>
-            <SaveIcon /> {isNew ? t("Create") : t("Save")}
-          </Button>
-          {!isNew && (
-            <Button size="sm" variant="outline" className="text-destructive" onClick={del}>
-              <Trash2Icon /> {t("Delete")}
-            </Button>
-          )}
-        </div>
+        {isAdmin && (
+          <>
+            <Separator />
+            <div className="flex items-center gap-2 p-4">
+              <Button size="sm" onClick={save} disabled={saving}>
+                <SaveIcon /> {isNew ? t("Create") : t("Save")}
+              </Button>
+              {!isNew && (
+                <Button size="sm" variant="outline" className="text-destructive" onClick={del}>
+                  <Trash2Icon /> {t("Delete")}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
       </SheetContent>
     </Sheet>
   );

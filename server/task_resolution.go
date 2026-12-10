@@ -34,7 +34,7 @@ func (s *Server) resolutionFromProfile(p *db.LLMProfile, source string) taskLLMR
 		result.Reason = "LLM profile has no API Key set"
 		return result
 	}
-	if _, _, ok := s.providerForProfile(p.ID); !ok {
+	if !s.validateProfileConfig(p) {
 		result.Reason = "LLM profile format or parameters are invalid"
 		return result
 	}

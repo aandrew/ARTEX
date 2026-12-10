@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { MCPServer } from "@/lib/types";
@@ -22,6 +23,7 @@ import type { MCPServer } from "@/lib/types";
 import { type FormState, initialMCPPageState, type MCPEditorTab, mcpPageReducer } from "./_state/mcp-page.reducer";
 
 export default function MCPPage() {
+  const isAdmin = useIsAdmin();
   const [state, dispatch] = React.useReducer(mcpPageReducer, initialMCPPageState);
   const { servers, agents, visibility } = state;
 
@@ -90,6 +92,9 @@ export default function MCPPage() {
         timeoutSeconds: s.timeout_seconds ? String(s.timeout_seconds) : "",
       },
     });
+    if (!isAdmin) {
+      dispatch({ type: "editorChanged", patch: { tab: "tools" } });
+    }
     void loadTools(s.id);
   }
 
@@ -105,6 +110,7 @@ export default function MCPPage() {
   }
 
   async function saveForm() {
+    if (!isAdmin) return;
     if (!form.name.trim()) {
       toast.error(t("Please fill in the name"));
       return;
@@ -156,7 +162,7 @@ export default function MCPPage() {
   }
 
   async function refreshTools() {
-    if (!editing) return;
+    if (!isAdmin || !editing) return;
     dispatch({ type: "request/started", key: "refresh" });
     try {
       const found = await api.refreshMcpServer(editing.id);
@@ -171,6 +177,7 @@ export default function MCPPage() {
   }
 
   async function removeServer(s: MCPServer) {
+    if (!isAdmin) return;
     try {
       await api.deleteMcpServer(s.id);
       toast.success(t("Deleted: {name}", { name: s.name }));
@@ -182,6 +189,7 @@ export default function MCPPage() {
   }
 
   async function toggleEnabled(s: MCPServer) {
+    if (!isAdmin) return;
     try {
       await api.saveMcpServer({ ...s, enabled: !s.enabled });
       load();
@@ -191,6 +199,7 @@ export default function MCPPage() {
   }
 
   async function toggleVisibility(serverId: number, agentId: string, agentName: string) {
+    if (!isAdmin) return;
     const on = (visibility[serverId] ?? []).includes(agentId);
     try {
       await api.toggleVisibility(agentId, "mcp", serverId, !on);
@@ -318,14 +327,18 @@ export default function MCPPage() {
       <div className="flex flex-col gap-3 py-4">
         <div className="flex items-center justify-between">
           <span className="text-muted-foreground text-sm">{t("{count} tools", { count: tools.length })}</span>
-          <Button size="sm" variant="outline" disabled={refreshing} onClick={refreshTools}>
-            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> {t("Refresh")}
-          </Button>
+          {isAdmin && (
+            <Button size="sm" variant="outline" disabled={refreshing} onClick={refreshTools}>
+              <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> {t("Refresh")}
+            </Button>
+          )}
         </div>
         {toolsLoading ? (
           <p className="text-muted-foreground text-sm">{t("Loading…")}</p>
         ) : tools.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{t("No tools discovered yet; click refresh to fetch again.")}</p>
+          <p className="text-muted-foreground text-sm">
+            {isAdmin ? t("No tools discovered yet; click refresh to fetch again.") : t("No tools discovered yet")}
+          </p>
         ) : (
           <div className="flex flex-col divide-y">
             {tools.map((tool) => (
@@ -350,14 +363,22 @@ export default function MCPPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          type="button"
-          onClick={() => dispatch({ type: "newServerOpened" })}
-          className="text-foreground/70 border-foreground/70 hover:bg-muted/60 hover:shadow-sm flex min-h-[116px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed transition"
-        >
-          <PlusIcon className="size-6" />
-          <span className="text-sm">{t("Add MCP")}</span>
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => dispatch({ type: "newServerOpened" })}
+            className="text-foreground/70 border-foreground/70 hover:bg-muted/60 hover:shadow-sm flex min-h-[116px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed transition"
+          >
+            <PlusIcon className="size-6" />
+            <span className="text-sm">{t("Add MCP")}</span>
+          </button>
+        )}
+
+        {!isAdmin && servers.length === 0 && (
+          <div className="col-span-full rounded-lg border border-dashed p-10 text-center text-muted-foreground text-sm">
+            {t("(no MCP servers)")}
+          </div>
+        )}
 
         {servers.map((s) => (
           <Card
@@ -397,10 +418,18 @@ export default function MCPPage() {
                   </Badge>
                 )}
                 <div className="ml-auto flex items-center gap-2" data-card-click-ignore>
-                  <Switch checked={s.enabled} onCheckedChange={() => toggleEnabled(s)} aria-label={t("Enable")} />
-                  <Button size="icon" variant="outline" aria-label={t("Delete")} onClick={() => removeServer(s)}>
-                    <Trash2Icon className="text-destructive" />
-                  </Button>
+                  {isAdmin ? (
+                    <>
+                      <Switch checked={s.enabled} onCheckedChange={() => toggleEnabled(s)} aria-label={t("Enable")} />
+                      <Button size="icon" variant="outline" aria-label={t("Delete")} onClick={() => removeServer(s)}>
+                        <Trash2Icon className="text-destructive" />
+                      </Button>
+                    </>
+                  ) : (
+                    <Badge variant={s.enabled ? "secondary" : "outline"} className={!s.enabled ? "text-destructive" : undefined}>
+                      {s.enabled ? t("Enabled") : t("Disabled")}
+                    </Badge>
+                  )}
                 </div>
               </div>
             </CardHeader>
@@ -418,6 +447,7 @@ export default function MCPPage() {
                       <Checkbox
                         aria-label={a.name}
                         checked={(visibility[s.id] ?? []).includes(a.id)}
+                        disabled={!isAdmin}
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
                       />
                       {a.name}
@@ -438,30 +468,34 @@ export default function MCPPage() {
           </SheetHeader>
 
           {editing ? (
-            <Tabs
-              value={tab}
-              onValueChange={(v) => dispatch({ type: "editorChanged", patch: { tab: v as MCPEditorTab } })}
-              className="flex min-h-0 flex-1 flex-col px-4"
-            >
-              <TabsList>
-                <TabsTrigger value="config">{t("Config")}</TabsTrigger>
-                <TabsTrigger value="tools">
-                  {tools.length ? t("Tools ({count})", { count: tools.length }) : t("Tools")}
-                </TabsTrigger>
-              </TabsList>
-              <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto">
-                {renderForm()}
-                <div className="flex gap-2 pt-2 pb-6">
-                  <Button onClick={saveForm} disabled={saving}>
-                    {t("Save")}
-                  </Button>
-                </div>
-              </TabsContent>
-              <TabsContent value="tools" className="min-h-0 flex-1 overflow-y-auto">
-                {renderTools()}
-              </TabsContent>
-            </Tabs>
-          ) : (
+            isAdmin ? (
+              <Tabs
+                value={tab}
+                onValueChange={(v) => dispatch({ type: "editorChanged", patch: { tab: v as MCPEditorTab } })}
+                className="flex min-h-0 flex-1 flex-col px-4"
+              >
+                <TabsList>
+                  <TabsTrigger value="config">{t("Config")}</TabsTrigger>
+                  <TabsTrigger value="tools">
+                    {tools.length ? t("Tools ({count})", { count: tools.length }) : t("Tools")}
+                  </TabsTrigger>
+                </TabsList>
+                <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto">
+                  {renderForm()}
+                  <div className="flex gap-2 pt-2 pb-6">
+                    <Button onClick={saveForm} disabled={saving}>
+                      {t("Save")}
+                    </Button>
+                  </div>
+                </TabsContent>
+                <TabsContent value="tools" className="min-h-0 flex-1 overflow-y-auto">
+                  {renderTools()}
+                </TabsContent>
+              </Tabs>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto px-4">{renderTools()}</div>
+            )
+          ) : isAdmin ? (
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
               {renderForm()}
               <div className="pt-2 pb-6">
@@ -470,7 +504,7 @@ export default function MCPPage() {
                 </Button>
               </div>
             </div>
-          )}
+          ) : null}
         </SheetContent>
       </Sheet>
     </div>

@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { NoiseProfileName, NoiseStatus } from "@/lib/types";
@@ -49,6 +50,7 @@ type NoiseReading =
 // NoiseProfileCard sets the target noise profile and shows the per-host
 // counters of the current minute.
 export function NoiseProfileCard() {
+  const isAdmin = useIsAdmin();
   const [reading, setReading] = React.useState<NoiseReading>({ state: "loading", status: null });
   const [saving, setSaving] = React.useState(false);
   const latestRequest = React.useRef(0);
@@ -77,6 +79,7 @@ export function NoiseProfileCard() {
   }, [refresh]);
 
   const save = (value: NoiseProfileName) => {
+    if (!isAdmin) return;
     setSaving(true);
     api
       .setSettings({ noise_profile: value })
@@ -113,7 +116,7 @@ export function NoiseProfileCard() {
           </Label>
           <Select
             value={status?.profile ?? ""}
-            disabled={reading.state !== "ready" || saving}
+            disabled={!isAdmin || reading.state !== "ready" || saving}
             onValueChange={(v) => save(v as NoiseProfileName)}
           >
             <SelectTrigger id="noise-profile" className="w-48 shrink-0">

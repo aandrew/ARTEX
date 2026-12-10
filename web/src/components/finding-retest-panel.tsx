@@ -49,7 +49,7 @@ export function FindingRetestPanel({
 }) {
   const isAdmin = useIsAdmin();
   const effectiveReadOnly = readOnly ? true : !isAdmin;
-  const chatAllowed = canOpenChat ?? isAdmin;
+  const chatAllowed = canOpenChat ?? true;
   const [items, setItems] = React.useState<FindingRetest[] | null>(null);
   const [error, setError] = React.useState("");
   const [open, setOpen] = React.useState(false);

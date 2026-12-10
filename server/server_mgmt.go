@@ -841,6 +841,18 @@ func (s *Server) pgSetAgentVisibility(w http.ResponseWriter, r *http.Request) {
 
 // ---------- tools (built-in tool catalog) ----------
 
+type toolReadOnlyDTO struct {
+	Key         string          `json:"key"`
+	System      bool            `json:"system"`
+	Description string          `json:"description"`
+	Schema      json.RawMessage `json:"schema"`
+	Agents      []string        `json:"agents"`
+	Enabled     bool            `json:"enabled"`
+	Kind        string          `json:"kind"`
+	Deferred    bool            `json:"deferred"`
+	Calls       int             `json:"calls"`
+}
+
 func (s *Server) pgListTools(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -854,9 +866,12 @@ func (s *Server) pgListTools(w http.ResponseWriter, r *http.Request) {
 	if ts == nil {
 		ts = []*db.Tool{}
 	}
-	for _, tool := range ts {
-		if !tool.System {
-			tool.Exec = maskToolExec(tool.Exec)
+	isAdmin := callerIsAdmin(r)
+	if isAdmin {
+		for _, tool := range ts {
+			if !tool.System {
+				tool.Exec = maskToolExec(tool.Exec)
+			}
 		}
 	}
 	// Usage is best-effort decoration. Runtime tool resolution keeps using the plain
@@ -868,6 +883,24 @@ func (s *Server) pgListTools(w http.ResponseWriter, r *http.Request) {
 		for _, tool := range ts {
 			tool.Calls = counts[tool.Key]
 		}
+	}
+	if !isAdmin {
+		out := make([]toolReadOnlyDTO, 0, len(ts))
+		for _, tool := range ts {
+			out = append(out, toolReadOnlyDTO{
+				Key:         tool.Key,
+				System:      tool.System,
+				Description: tool.Description,
+				Schema:      tool.Schema,
+				Agents:      tool.Agents,
+				Enabled:     tool.Enabled,
+				Kind:        tool.Kind,
+				Deferred:    tool.Deferred,
+				Calls:       tool.Calls,
+			})
+		}
+		writeJSON(w, 200, map[string]any{"tools": out})
+		return
 	}
 	writeJSON(w, 200, map[string]any{"tools": ts})
 }
@@ -950,6 +983,18 @@ func (s *Server) pgResetTool(w http.ResponseWriter, r *http.Request) {
 
 // ---------- mcp ----------
 
+type mcpServerSummaryDTO struct {
+	ID             int64      `json:"id"`
+	Name           string     `json:"name"`
+	Transport      string     `json:"transport"`
+	Enabled        bool       `json:"enabled"`
+	Insecure       bool       `json:"insecure"`
+	TimeoutSeconds int        `json:"timeout_seconds"`
+	LastConnectAt  *time.Time `json:"last_connect_at,omitempty"`
+	LastConnectOK  *bool      `json:"last_connect_ok,omitempty"`
+	Tools          []string   `json:"tools,omitempty"`
+}
+
 func (s *Server) pgListMCP(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -962,6 +1007,24 @@ func (s *Server) pgListMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	if ms == nil {
 		ms = []*db.MCPServer{}
+	}
+	if !callerIsAdmin(r) {
+		out := make([]mcpServerSummaryDTO, 0, len(ms))
+		for _, m := range ms {
+			out = append(out, mcpServerSummaryDTO{
+				ID:             m.ID,
+				Name:           m.Name,
+				Transport:      m.Transport,
+				Enabled:        m.Enabled,
+				Insecure:       m.Insecure,
+				TimeoutSeconds: m.TimeoutSeconds,
+				LastConnectAt:  m.LastConnectAt,
+				LastConnectOK:  m.LastConnectOK,
+				Tools:          m.Tools,
+			})
+		}
+		writeJSON(w, 200, map[string]any{"servers": out})
+		return
 	}
 	for _, m := range ms {
 		m.Env = maskMCPEnv(m.Env)
@@ -1174,7 +1237,15 @@ type skillFileNode struct {
 }
 
 func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
-	_ = os.MkdirAll(s.skillDir, 0o755)
+	entries, err := os.ReadDir(s.skillDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSON(w, 200, map[string]any{"skills": []skillFileNode{}})
+			return
+		}
+		writeErr(w, 500, safeFSErr(err))
+		return
+	}
 	allReg, _ := loadSkillsConfined(s.skillDir)
 	metaByDir := map[string]skill.Skill{}
 	if allReg != nil {
@@ -1183,11 +1254,6 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 				metaByDir[filepath.Base(sk.Dir)] = sk
 			}
 		}
-	}
-	entries, err := os.ReadDir(s.skillDir)
-	if err != nil {
-		writeErr(w, 500, safeFSErr(err))
-		return
 	}
 	// Usage is best-effort decoration: a ledger read failure leaves the counts at
 	// zero rather than failing the skill list itself.
@@ -2123,6 +2189,10 @@ func (s *Server) pgListProfiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	if !callerIsAdmin(r) {
+		writeJSON(w, 200, map[string]any{"profiles": llmProfileReadOnlyDTOs(ps)})
+		return
+	}
 	writeJSON(w, 200, map[string]any{"profiles": llmProfileDTOs(ps)})
 }
 
@@ -2420,7 +2490,7 @@ func (s *Server) pgLLMPoolStatus(w http.ResponseWriter, r *http.Request) {
 	if s.pg(w) == nil {
 		return
 	}
-	writeJSON(w, 200, s.llmPoolStatus())
+	writeJSON(w, 200, s.llmPoolStatusForRole(callerIsAdmin(r)))
 }
 
 // pgLLMPoolReset clears a tripped profile's circuit breaker so the next call

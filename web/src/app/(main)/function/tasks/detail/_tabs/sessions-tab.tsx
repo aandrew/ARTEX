@@ -725,10 +725,6 @@ export function SessionsTab({
   }, [taskId]);
 
   React.useEffect(() => {
-    if (!isAdmin) {
-      dispatch({ type: "mainChanged", patch: { chatRunning: null } });
-      return;
-    }
     let alive = true;
     dispatch({ type: "mainChanged", patch: { chatRunning: null } });
     const load = () => {
@@ -750,7 +746,7 @@ export function SessionsTab({
       alive = false;
       stopPolling();
     };
-  }, [taskId, isAdmin]);
+  }, [taskId]);
 
   React.useEffect(() => {
     let alive = true;
@@ -1795,7 +1791,7 @@ export function SessionsTab({
                       live={active.live}
                       taskId={taskId}
                       chat={isMain}
-                      canLoadDetail={isAdmin}
+                      canLoadDetail
                       focusedSeq={isAdmin && focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
                     />
                   ) : (
@@ -1811,6 +1807,14 @@ export function SessionsTab({
               </ScrollArea>
               <ScrollToBottomButton visible={showScrollToBottom} onClick={scrollToBottom} />
             </div>
+            {!isAdmin && (
+              <div className="flex items-center border-t px-4 py-2">
+                <TodoPopover
+                  seq={latestTodoSeq}
+                  fetchDetail={(seq) => api.activityDetail(seq, taskId).then((r) => r.detail ?? "")}
+                />
+              </div>
+            )}
             {isAdmin &&
               (isMain ? (
                 <div className="border-t p-3">

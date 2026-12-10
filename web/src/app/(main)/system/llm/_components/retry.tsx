@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { LLMRetryOverride, LLMRetryPolicy, LLMRetryRule } from "@/lib/types";
@@ -152,12 +153,14 @@ function NumField({
   onChange,
   placeholder,
   min,
+  disabled,
 }: {
   id: string;
   value: number;
   onChange: (n: number) => void;
   placeholder: string;
   min: number;
+  disabled?: boolean;
 }) {
   const [text, setText] = React.useState(value === 0 ? "" : String(value));
   // Keeps up when the parent swaps in a whole new set of values (policy loaded, profile switched); typing never reaches this,
@@ -174,7 +177,9 @@ function NumField({
       className="w-28 shrink-0"
       value={text}
       placeholder={placeholder}
+      disabled={disabled}
       onChange={(e) => {
+        if (disabled) return;
         setText(e.target.value);
         const n = Number(e.target.value);
         onChange(e.target.value.trim() === "" || !Number.isFinite(n) ? 0 : Math.trunc(n));
@@ -190,6 +195,7 @@ export function RetryRuleFields({
   value,
   onChange,
   compact,
+  disabled,
 }: {
   layer: LayerKey;
   idPrefix: string;
@@ -197,6 +203,7 @@ export function RetryRuleFields({
   onChange: (r: LLMRetryRule) => void;
   /** true = compact version inside the profile drawer: skips the expanded explanations, keeping only the "which errors reach this layer" line */
   compact?: boolean;
+  disabled?: boolean;
 }) {
   const meta = RETRY_LAYERS[layer];
   const human = humanMs(value.interval_ms);
@@ -228,6 +235,7 @@ export function RetryRuleFields({
             min={-1}
             value={value.attempts}
             placeholder={t("Default {count}", { count: meta.defAttempts })}
+            disabled={disabled}
             onChange={(n) => onChange({ ...value, attempts: n })}
           />
         </div>
@@ -240,6 +248,7 @@ export function RetryRuleFields({
             min={0}
             value={value.interval_ms}
             placeholder={t("Default backoff")}
+            disabled={disabled}
             onChange={(n) => onChange({ ...value, interval_ms: n })}
           />
           <span className="text-muted-foreground text-xs">
@@ -289,6 +298,7 @@ export function ProfileRetryFields({
 
 /** The "Retry & backoff" tab: global defaults for the five layers. */
 export function RetryPolicyPanel() {
+  const isAdmin = useIsAdmin();
   const [policy, setPolicy] = React.useState<LLMRetryPolicy>(ZERO_POLICY);
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
@@ -310,7 +320,7 @@ export function RetryPolicyPanel() {
   }, [load]);
 
   async function save() {
-    if (saving) return;
+    if (!isAdmin || saving) return;
     setSaving(true);
     try {
       // The backend clamps out-of-range values back into the interval and returns them; refresh straight from the reply so what you see is what is stored.
@@ -355,19 +365,21 @@ export function RetryPolicyPanel() {
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {(Object.keys(RETRY_LAYERS) as LayerKey[]).map((k) => (
-          <RetryRuleFields key={k} layer={k} idPrefix="gl" value={policy[k]} onChange={set(k)} />
+          <RetryRuleFields key={k} layer={k} idPrefix="gl" value={policy[k]} onChange={set(k)} disabled={!isAdmin} />
         ))}
       </div>
 
-      <div className="flex gap-2">
-        <Button onClick={save} disabled={saving}>
-          {saving ? <Loader2Icon className="animate-spin" /> : <SaveIcon />}
-          {t("Save")}
-        </Button>
-        <Button variant="outline" onClick={() => setPolicy(ZERO_POLICY)} disabled={saving}>
-          {t("Reset all to defaults")}
-        </Button>
-      </div>
+      {isAdmin && (
+        <div className="flex gap-2">
+          <Button onClick={save} disabled={saving}>
+            {saving ? <Loader2Icon className="animate-spin" /> : <SaveIcon />}
+            {t("Save")}
+          </Button>
+          <Button variant="outline" onClick={() => setPolicy(ZERO_POLICY)} disabled={saving}>
+            {t("Reset all to defaults")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

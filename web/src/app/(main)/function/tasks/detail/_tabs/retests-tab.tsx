@@ -164,7 +164,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               findingId={selected.finding_id || selected.id}
               findingName={findingLabel(selected)}
               readOnly={!isAdmin}
-              canOpenChat={isAdmin}
+              canOpenChat
               onCompleted={refresh}
             />
           </div>

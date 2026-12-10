@@ -40,7 +40,7 @@ const UPDATE_DISMISSED_KEY = "artex-update-dismissed";
 
 export function MainContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { role, isAdmin, loading: userLoading } = useCurrentUser();
+  const { role, loading: userLoading } = useCurrentUser();
   // Only set when the backend has the opt-in update check on (ARTEX_UPDATE_CHECK) and found a newer release.
   const [latest, setLatest] = useState("");
   // Set when the server started with agent isolation degraded (server/isolation.go): the self-test failure.
@@ -125,7 +125,7 @@ export function MainContent({ children }: { children: ReactNode }) {
     return (
       <>
         {isolationBanner}
-        {isAdmin && <TargetGatePostureBanner />}
+        <TargetGatePostureBanner />
         {updateBanner}
         {content}
       </>
@@ -135,7 +135,7 @@ export function MainContent({ children }: { children: ReactNode }) {
   return (
     <>
       {isolationBanner}
-      {isAdmin && <TargetGatePostureBanner />}
+      <TargetGatePostureBanner />
       {updateBanner}
       <header
         className={cn(

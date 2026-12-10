@@ -31,6 +31,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -293,21 +294,13 @@ function TaskDetailInner() {
   const resumingPlanning = state.requests.resumePlanning.pending;
 
   React.useEffect(() => {
-    if (!isAdmin) {
-      dispatch({ type: "profilesLoaded", profiles: [] });
-      return;
-    }
     api
       .llmProfiles()
       .then((items) => dispatch({ type: "profilesLoaded", profiles: items }))
       .catch(() => dispatch({ type: "profilesLoaded", profiles: [] }));
-  }, [isAdmin]);
+  }, []);
 
   React.useEffect(() => {
-    if (!isAdmin) {
-      dispatch({ type: "pendingSummaryLoaded", summary: { total: 0, agents: [] } });
-      return;
-    }
     let alive = true;
     let inFlight = false;
     const controller = new AbortController();
@@ -332,7 +325,7 @@ function TaskDetailInner() {
       controller.abort();
       stopPolling();
     };
-  }, [id, isAdmin]);
+  }, [id]);
 
   const taskLoadInFlight = React.useRef<string | null>(null);
   const load = React.useCallback(() => {
@@ -499,6 +492,14 @@ function TaskDetailInner() {
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
           <TaskLLMControl task={task} profiles={profiles} isAdmin={isAdmin} onUpdated={load} />
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+          {!isAdmin && interceptPendingCount > 0 && (
+            <Badge
+              variant="outline"
+              className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+            >
+              {t("Pending approvals ({count})", { count: interceptPendingCount })}
+            </Badge>
+          )}
           {planning && (
             <>
               <Tooltip>

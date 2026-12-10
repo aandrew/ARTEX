@@ -2903,5 +2903,16 @@
   "This permanently deletes the account and immediately revokes all of its active sessions.": "Bu işlem hesabı kalıcı olarak siler ve tüm aktif oturumlarını derhal iptal eder.",
   "Please enter your username and password": "Lütfen kullanıcı adınızı ve parolanızı girin",
   "Welcome back — enter your username and password to continue using ARTEX": "Tekrar hoş geldiniz — ARTEX kullanmaya devam etmek için kullanıcı adınızı ve parolanızı girin",
-  "Enter your username": "Kullanıcı adınızı girin"
+  "Enter your username": "Kullanıcı adınızı girin",
+  "No messages in this conversation": "Bu konuşmada mesaj yok",
+  "Read-only chat view": "Salt okunur sohbet görünümü",
+  "Select a conversation on the left to inspect its transcript.": "Dökümünü incelemek için soldan bir konuşma seçin.",
+  "Admin role required to change target gate": "Hedef geçidini değiştirmek için yönetici rolü gerekir",
+  "Format / model / rate-limit settings shared by all agents. The starred card is the active profile.": "Tüm ajanlar tarafından paylaşılan biçim / model / hız sınırı ayarları. Yıldızlı kart etkin profildir.",
+  "Notification channel configurations and delivery records are visible to administrators only.": "Bildirim kanalı yapılandırmaları ve teslimat kayıtları yalnızca yöneticiler tarafından görülebilir.",
+  "No skills yet": "Henüz beceri yok",
+  "Parameters": "Parametreler",
+  "(no custom tools yet)": "(henüz özel araç yok)",
+  "Description, parameter defaults and agent bindings": "Açıklama, parametre varsayılanları ve ajan bağlantıları",
+  "Variables (replaced with runtime data when rendered)": "Değişkenler (işlenirken çalışma zamanı verileriyle değiştirilir)"
 }

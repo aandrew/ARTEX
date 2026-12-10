@@ -414,11 +414,80 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !callerIsAdmin(r) {
+		assets = redactAssetsForReadOnly(assets)
+	}
 	writeJSON(w, 200, map[string]any{
 		"count":  len(assets),
 		"total":  total,
 		"assets": assets,
 	})
+}
+
+func redactAssetsForReadOnly(in []*db.Asset) []*db.Asset {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]*db.Asset, len(in))
+	for i, a := range in {
+		if a == nil {
+			continue
+		}
+		cp := *a
+		cp.Auth = nil
+		if len(a.Params) > 0 {
+			cp.Params = redactSensitiveAssetParams(a.Params)
+		}
+		out[i] = &cp
+	}
+	return out
+}
+
+func redactSensitiveAssetParams(params []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(params))
+	for i, p := range params {
+		if p == nil {
+			continue
+		}
+		cp := make(map[string]any, len(p))
+		for k, v := range p {
+			cp[k] = v
+		}
+		if isSensitiveAssetParam(cp) {
+			delete(cp, "value")
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func isSensitiveAssetParam(p map[string]any) bool {
+	loc, _ := p["location"].(string)
+	if strings.EqualFold(strings.TrimSpace(loc), "cookie") {
+		return true
+	}
+	name, _ := p["name"].(string)
+	lowerName := strings.ToLower(strings.TrimSpace(name))
+	for _, kw := range []string{
+		"password", "passwd", "pwd", "pass",
+		"secret", "token", "auth", "api_key", "apikey", "api-key",
+		"access_key", "accesskey", "access-key", "private_key", "private-key",
+		"session", "sess", "sid", "cookie", "jwt", "bearer",
+		"credential", "cred", "csrf", "xsrf", "oauth", "refresh",
+		"signature", "sig", "key",
+	} {
+		if strings.Contains(lowerName, kw) {
+			return true
+		}
+	}
+	if val, ok := p["value"].(string); ok {
+		trimVal := strings.TrimSpace(val)
+		lowerVal := strings.ToLower(trimVal)
+		if strings.HasPrefix(lowerVal, "bearer ") || strings.HasPrefix(lowerVal, "basic ") || strings.HasPrefix(trimVal, "eyJ") {
+			return true
+		}
+	}
+	return false
 }
 
 // =====================================================================

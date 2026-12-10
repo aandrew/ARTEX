@@ -193,10 +193,12 @@ function InterceptCard({
   step,
   getDetail,
   canLoadDetail,
+  isAdmin,
 }: {
   step: Activity;
   getDetail: (seq: number) => Promise<string>;
   canLoadDetail: boolean;
+  isAdmin: boolean;
 }) {
   // extract pending_id from summary: "tool Bash requests approval (#42)"
   const pendingId = React.useMemo(() => {
@@ -260,7 +262,7 @@ function InterceptCard({
   }, [pendingId, retry, canLoadDetail]);
 
   async function decide(decision: "allowed" | "denied") {
-    if (step.inherited || !pendingId || deciding) return;
+    if (!isAdmin || step.inherited || !pendingId || deciding) return;
     dispatch({ type: "request/started", key: "decide" });
     try {
       await api.interceptDecide(pendingId, decision);
@@ -311,6 +313,8 @@ function InterceptCard({
           >
             {decided === "allowed" ? t("Allowed") : decided === "timeout" ? t("Timed out") : t("Denied")}
           </span>
+        ) : !isAdmin ? (
+          <Badge variant="outline">{t("Pending")}</Badge>
         ) : (
           <div className="flex shrink-0 gap-1.5">
             <Button
@@ -335,7 +339,7 @@ function InterceptCard({
           </div>
         )}
       </div>
-      {canLoadDetail && pendingId ? (
+      {isAdmin && canLoadDetail && pendingId ? (
         <Collapsible
           open={expanded}
           onOpenChange={(open) => dispatch({ type: "expandedChanged", expanded: open })}
@@ -805,6 +809,7 @@ function ExecView({
   fetchDetail,
   focusedSeq,
   canLoadDetail,
+  isAdmin,
 }: {
   activity: Activity[];
   taskId?: string;
@@ -812,6 +817,7 @@ function ExecView({
   fetchDetail?: (seq: number) => Promise<string>;
   focusedSeq?: number;
   canLoadDetail: boolean;
+  isAdmin: boolean;
 }) {
   const showWorker = new Set(activity.map((a) => a.worker)).size > 1;
   // default detail fetcher: the task-scoped activity endpoint. The chat page passes
@@ -843,7 +849,13 @@ function ExecView({
             focused={focusedSeq != null && g.use?.seq === focusedSeq}
           />
         ) : g.type === "intercept" ? (
-          <InterceptCard key={"ic" + g.key} step={g.step} getDetail={getDetail} canLoadDetail={canLoadDetail} />
+          <InterceptCard
+            key={"ic" + g.key}
+            step={g.step}
+            getDetail={getDetail}
+            canLoadDetail={canLoadDetail}
+            isAdmin={isAdmin}
+          />
         ) : (
           <MessageBlock
             key={"m" + g.key}
@@ -879,7 +891,7 @@ export function Transcript({
   canLoadDetail?: boolean;
 }) {
   const isAdmin = useIsAdmin();
-  const detailAllowed = canLoadDetail ?? isAdmin;
+  const detailAllowed = canLoadDetail ?? true;
   const transcriptRef = React.useRef<HTMLDivElement>(null);
   const [focusPadding, setFocusPadding] = React.useState(0);
   React.useLayoutEffect(() => {
@@ -908,6 +920,7 @@ export function Transcript({
         fetchDetail={fetchDetail}
         focusedSeq={focusedSeq}
         canLoadDetail={detailAllowed}
+        isAdmin={isAdmin}
       />
       {live && (
         <div className="flex items-center gap-2 pl-2 pt-1 text-xs text-muted-foreground">

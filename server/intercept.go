@@ -239,8 +239,105 @@ type interceptPendingDTO struct {
 	Risk intercept.RiskReport `json:"risk"`
 }
 
-func pendingDTO(p db.InterceptPending) interceptPendingDTO {
-	return interceptPendingDTO{InterceptPending: p, Risk: intercept.ScoreRisk(p.ToolName, p.ToolInput)}
+func pendingDTOForRole(p db.InterceptPending, isAdmin bool) interceptPendingDTO {
+	dto := interceptPendingDTO{InterceptPending: p, Risk: intercept.ScoreRisk(p.ToolName, p.ToolInput)}
+	if !isAdmin {
+		redactInterceptPending(&dto.InterceptPending)
+	}
+	return dto
+}
+
+var backtickEchoRE = regexp.MustCompile("`[^`\n]+`")
+
+// redactInterceptPending clears tool_input and strips raw command echoes from
+// reason for non-admin callers.
+func redactInterceptPending(p *db.InterceptPending) {
+	if p == nil {
+		return
+	}
+	p.Reason = sanitizeInterceptReasonForReadOnly(p.Reason, p.ToolInput)
+	p.ToolInput = nil
+}
+
+func sanitizeInterceptReasonForReadOnly(reason string, toolInput json.RawMessage) string {
+	if reason == "" {
+		return ""
+	}
+	// Strip upstream error details on judge failure messages.
+	for _, prefix := range []string{
+		"model review failed, applying failure policy: ",
+		"ask judge_failed: ",
+		"ask invalid_output: ",
+		"ask review_context_incomplete: ",
+		"review context incomplete, manual confirmation required: ",
+	} {
+		if idx := strings.Index(reason, prefix); idx >= 0 {
+			reason = strings.TrimSuffix(reason[:idx+len(prefix)], ": ")
+		}
+	}
+	// Strip any literal echo of string values (commands, URLs, payloads, lines)
+	// originating from tool_input.
+	var candidates []string
+	if raw := strings.TrimSpace(string(toolInput)); len(raw) >= 4 && raw != "{}" && raw != "[]" && raw != "null" {
+		candidates = append(candidates, raw)
+	}
+	if len(toolInput) > 0 {
+		var parsed any
+		if err := json.Unmarshal(toolInput, &parsed); err == nil {
+			collectToolInputStrings(parsed, &candidates)
+		}
+	}
+	slices.SortFunc(candidates, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a) // longest first
+		}
+		return strings.Compare(a, b)
+	})
+	seen := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		if len(c) < 4 || seen[c] {
+			continue
+		}
+		seen[c] = true
+		if strings.Contains(reason, c) {
+			reason = strings.ReplaceAll(reason, c, "[redacted]")
+		}
+	}
+	// Strip inline backtick-quoted command/argument echoes.
+	if strings.Contains(reason, "`") {
+		reason = backtickEchoRE.ReplaceAllString(reason, "[redacted]")
+	}
+	return reason
+}
+
+func collectToolInputStrings(v any, out *[]string) {
+	switch x := v.(type) {
+	case string:
+		trimmed := strings.TrimSpace(x)
+		if len(trimmed) >= 4 {
+			*out = append(*out, trimmed)
+		}
+		for _, line := range strings.Split(x, "\n") {
+			line = strings.TrimSpace(line)
+			if len(line) >= 4 {
+				*out = append(*out, line)
+			}
+		}
+	case map[string]any:
+		for _, val := range x {
+			collectToolInputStrings(val, out)
+		}
+	case []any:
+		for _, item := range x {
+			collectToolInputStrings(item, out)
+		}
+	}
+}
+
+func redactApprovalRowsForReadOnly(items []db.InterceptApprovalRow) {
+	for i := range items {
+		redactInterceptPending(&items[i].InterceptPending)
+	}
 }
 
 func (s *Server) interceptListPending(w http.ResponseWriter, r *http.Request) {
@@ -253,9 +350,10 @@ func (s *Server) interceptListPending(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	isAdmin := callerIsAdmin(r)
 	out := make([]interceptPendingDTO, 0, len(pending))
 	for _, p := range pending {
-		out = append(out, pendingDTO(p))
+		out = append(out, pendingDTOForRole(p, isAdmin))
 	}
 	writeJSON(w, 200, map[string]any{"pending": out})
 }
@@ -270,7 +368,7 @@ func (s *Server) interceptGetOne(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad pending id")
 		return
 	}
-	p, err := pg.GetInterceptPending(id)
+	p, err := pg.GetPendingInterceptByID(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -279,7 +377,7 @@ func (s *Server) interceptGetOne(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
-	writeJSON(w, 200, pendingDTO(*p))
+	writeJSON(w, 200, pendingDTOForRole(*p, callerIsAdmin(r)))
 }
 
 func (s *Server) interceptListTaskItems(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +396,7 @@ func (s *Server) interceptListTaskItems(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, err.Error())
 		return
 	}
+	isAdmin := callerIsAdmin(r)
 	if q.Get("page") == "" && q.Get("size") == "" && filter == (db.InterceptApprovalFilter{}) {
 		items, err := pg.ListTaskIntercepts(taskID)
 		if err != nil {
@@ -306,6 +405,9 @@ func (s *Server) interceptListTaskItems(w http.ResponseWriter, r *http.Request) 
 		}
 		if items == nil {
 			items = []db.InterceptApprovalRow{}
+		}
+		if !isAdmin {
+			redactApprovalRowsForReadOnly(items)
 		}
 		writeJSON(w, 200, map[string]any{"items": items, "total": len(items)})
 		return
@@ -318,6 +420,9 @@ func (s *Server) interceptListTaskItems(w http.ResponseWriter, r *http.Request) 
 	}
 	if items == nil {
 		items = []db.InterceptApprovalRow{}
+	}
+	if !isAdmin {
+		redactApprovalRowsForReadOnly(items)
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "page_size": size})
 }
@@ -333,6 +438,7 @@ func (s *Server) interceptHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	isAdmin := callerIsAdmin(r)
 	if q.Get("page") == "" && q.Get("size") == "" && filter == (db.InterceptApprovalFilter{}) {
 		items, err := pg.ListAllIntercepts(200)
 		if err != nil {
@@ -341,6 +447,9 @@ func (s *Server) interceptHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		if items == nil {
 			items = []db.InterceptApprovalRow{}
+		}
+		if !isAdmin {
+			redactApprovalRowsForReadOnly(items)
 		}
 		writeJSON(w, 200, map[string]any{"items": items, "total": len(items)})
 		return
@@ -353,6 +462,9 @@ func (s *Server) interceptHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []db.InterceptApprovalRow{}
+	}
+	if !isAdmin {
+		redactApprovalRowsForReadOnly(items)
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "page_size": size})
 }

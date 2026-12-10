@@ -254,9 +254,11 @@ export default function FindingsPage() {
   async function doExport() {
     dispatch({ type: "request/started", key: "export" });
     try {
+      const format = !isAdmin && exportDialog.format === "md-zip" ? "md-single" : exportDialog.format;
+      const scope = !isAdmin && exportDialog.scope === "selected" ? "filtered" : exportDialog.scope;
       await api.exportFindings({
-        format: exportDialog.format,
-        scope: exportDialog.scope,
+        format,
+        scope,
         filters: {
           severity,
           status,
@@ -1068,60 +1070,58 @@ export default function FindingsPage() {
             </SelectContent>
           </Select>
 
-          {isAdmin && (
-            <div className="ml-auto flex items-center gap-3">
-              {selectedIds.size > 0 && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {t("{count} selected", { count: selectedIds.size })}
-                  </span>
-                  <Select
-                    value=""
-                    onValueChange={(v) => {
-                      if (v) void applyBulkStatus(v as FindingStatus);
-                    }}
-                    disabled={bulkBusy}
+          <div className="ml-auto flex items-center gap-3">
+            {isAdmin && selectedIds.size > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {t("{count} selected", { count: selectedIds.size })}
+                </span>
+                <Select
+                  value=""
+                  onValueChange={(v) => {
+                    if (v) void applyBulkStatus(v as FindingStatus);
+                  }}
+                  disabled={bulkBusy}
+                >
+                  <SelectTrigger size="sm" className="w-40" aria-label={t("Set the status of the selected findings")}>
+                    <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set status")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FINDING_STATUSES.map((st) => (
+                      <SelectItem key={st} value={st}>
+                        {statusMeta("finding", st).label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select
+                  value=""
+                  onValueChange={(v) => {
+                    if (v) void applyBulkReportState(v as FindingReportState);
+                  }}
+                  disabled={bulkBusy}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-44"
+                    aria-label={t("Set the report stage of the selected findings")}
                   >
-                    <SelectTrigger size="sm" className="w-40" aria-label={t("Set the status of the selected findings")}>
-                      <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set status")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FINDING_STATUSES.map((st) => (
-                        <SelectItem key={st} value={st}>
-                          {statusMeta("finding", st).label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select
-                    value=""
-                    onValueChange={(v) => {
-                      if (v) void applyBulkReportState(v as FindingReportState);
-                    }}
-                    disabled={bulkBusy}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-44"
-                      aria-label={t("Set the report stage of the selected findings")}
-                    >
-                      <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set report stage")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FINDING_REPORT_STATES.map((st) => (
-                        <SelectItem key={st} value={st}>
-                          {REPORT_STATE_META[st].label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              <Button size="sm" variant="outline" onClick={() => dispatch({ type: "exportOpened" })}>
-                <DownloadIcon /> {t("Export")}
-              </Button>
-            </div>
-          )}
+                    <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set report stage")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FINDING_REPORT_STATES.map((st) => (
+                      <SelectItem key={st} value={st}>
+                        {REPORT_STATE_META[st].label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <Button size="sm" variant="outline" onClick={() => dispatch({ type: "exportOpened" })}>
+              <DownloadIcon /> {t("Export")}
+            </Button>
+          </div>
         </div>
 
         {view === "flat" && flatListCard}
@@ -1380,33 +1380,33 @@ export default function FindingsPage() {
         </Dialog>
       )}
 
-      {isAdmin && (
-        <Dialog
-          open={exportDialog.open}
-          onOpenChange={(open) => dispatch({ type: "exportDialogChanged", patch: { open } })}
-        >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{t("Export findings")}</DialogTitle>
-              <DialogDescription>
-                {t("Choose the export scope and format; the browser downloads the file automatically once generated.")}
-              </DialogDescription>
-            </DialogHeader>
+      <Dialog
+        open={exportDialog.open}
+        onOpenChange={(open) => dispatch({ type: "exportDialogChanged", patch: { open } })}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Export findings")}</DialogTitle>
+            <DialogDescription>
+              {t("Choose the export scope and format; the browser downloads the file automatically once generated.")}
+            </DialogDescription>
+          </DialogHeader>
 
-            <div className="flex flex-col gap-5 py-1">
-              <div className="flex flex-col gap-2">
-                <span className="text-xs text-muted-foreground">{t("Export scope")}</span>
-                <RadioGroup
-                  value={exportDialog.scope}
-                  onValueChange={(v) => dispatch({ type: "exportDialogChanged", patch: { scope: v as ExportScope } })}
-                >
-                  <label htmlFor="export-scope-filtered" className="flex items-center gap-2 text-sm">
-                    <RadioGroupItem id="export-scope-filtered" value="filtered" />{" "}
-                    {t("Export the current filter results ({count} items)", { count: filteredTotal })}
-                  </label>
-                  <label htmlFor="export-scope-all" className="flex items-center gap-2 text-sm">
-                    <RadioGroupItem id="export-scope-all" value="all" /> {t("Export all")}
-                  </label>
+          <div className="flex flex-col gap-5 py-1">
+            <div className="flex flex-col gap-2">
+              <span className="text-xs text-muted-foreground">{t("Export scope")}</span>
+              <RadioGroup
+                value={!isAdmin && exportDialog.scope === "selected" ? "filtered" : exportDialog.scope}
+                onValueChange={(v) => dispatch({ type: "exportDialogChanged", patch: { scope: v as ExportScope } })}
+              >
+                <label htmlFor="export-scope-filtered" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-scope-filtered" value="filtered" />{" "}
+                  {t("Export the current filter results ({count} items)", { count: filteredTotal })}
+                </label>
+                <label htmlFor="export-scope-all" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-scope-all" value="all" /> {t("Export all")}
+                </label>
+                {isAdmin && (
                   <label
                     htmlFor="export-scope-selected"
                     className={cn("flex items-center gap-2 text-sm", selectedIds.size === 0 && "text-muted-foreground")}
@@ -1414,51 +1414,53 @@ export default function FindingsPage() {
                     <RadioGroupItem id="export-scope-selected" value="selected" disabled={selectedIds.size === 0} />
                     {t("Export the {count} selected items", { count: selectedIds.size })}
                   </label>
-                </RadioGroup>
-              </div>
+                )}
+              </RadioGroup>
+            </div>
 
-              <div className="flex flex-col gap-2">
-                <span className="text-xs text-muted-foreground">{t("Export format")}</span>
-                <RadioGroup
-                  value={exportDialog.format}
-                  onValueChange={(v) => dispatch({ type: "exportDialogChanged", patch: { format: v as ExportFormat } })}
-                >
-                  <label htmlFor="export-format-md-single" className="flex items-center gap-2 text-sm">
-                    <RadioGroupItem id="export-format-md-single" value="md-single" />{" "}
-                    {t("Markdown summary report (a single .md file)")}
-                  </label>
+            <div className="flex flex-col gap-2">
+              <span className="text-xs text-muted-foreground">{t("Export format")}</span>
+              <RadioGroup
+                value={!isAdmin && exportDialog.format === "md-zip" ? "md-single" : exportDialog.format}
+                onValueChange={(v) => dispatch({ type: "exportDialogChanged", patch: { format: v as ExportFormat } })}
+              >
+                <label htmlFor="export-format-md-single" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-md-single" value="md-single" />{" "}
+                  {t("Markdown summary report (a single .md file)")}
+                </label>
+                {isAdmin && (
                   <label htmlFor="export-format-md-zip" className="flex items-center gap-2 text-sm">
                     <RadioGroupItem id="export-format-md-zip" value="md-zip" />{" "}
                     {t("Markdown per finding (one .md per vulnerability, packaged as .zip)")}
                   </label>
-                  <label htmlFor="export-format-csv" className="flex items-center gap-2 text-sm">
-                    <RadioGroupItem id="export-format-csv" value="csv" /> {t("CSV table (.csv)")}
-                  </label>
-                  <label htmlFor="export-format-json" className="flex items-center gap-2 text-sm">
-                    <RadioGroupItem id="export-format-json" value="json" /> JSON (.json)
-                  </label>
-                </RadioGroup>
-              </div>
+                )}
+                <label htmlFor="export-format-csv" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-csv" value="csv" /> {t("CSV table (.csv)")}
+                </label>
+                <label htmlFor="export-format-json" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-json" value="json" /> JSON (.json)
+                </label>
+              </RadioGroup>
             </div>
+          </div>
 
-            <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => dispatch({ type: "exportDialogChanged", patch: { open: false } })}
-                disabled={exporting}
-              >
-                {t("Cancel")}
-              </Button>
-              <Button
-                onClick={doExport}
-                disabled={exporting || (exportDialog.scope === "selected" && selectedIds.size === 0)}
-              >
-                <DownloadIcon /> {exporting ? t("Exporting…") : t("Export")}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => dispatch({ type: "exportDialogChanged", patch: { open: false } })}
+              disabled={exporting}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              onClick={doExport}
+              disabled={exporting || (isAdmin && exportDialog.scope === "selected" && selectedIds.size === 0)}
+            >
+              <DownloadIcon /> {exporting ? t("Exporting…") : t("Export")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

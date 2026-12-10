@@ -2903,5 +2903,16 @@
   "This permanently deletes the account and immediately revokes all of its active sessions.": "Thao tác này sẽ xóa vĩnh viễn tài khoản và thu hồi ngay lập tức mọi phiên đang hoạt động của tài khoản đó.",
   "Please enter your username and password": "Vui lòng nhập tên đăng nhập và mật khẩu",
   "Welcome back — enter your username and password to continue using ARTEX": "Chào mừng trở lại — nhập tên đăng nhập và mật khẩu để tiếp tục sử dụng ARTEX",
-  "Enter your username": "Nhập tên đăng nhập của bạn"
+  "Enter your username": "Nhập tên đăng nhập của bạn",
+  "No messages in this conversation": "Không có tin nhắn nào trong cuộc trò chuyện này",
+  "Read-only chat view": "Chế độ xem trò chuyện chỉ đọc",
+  "Select a conversation on the left to inspect its transcript.": "Chọn một cuộc trò chuyện ở bên trái để xem bản ghi.",
+  "Admin role required to change target gate": "Cần quyền quản trị viên để thay đổi cổng mục tiêu",
+  "Format / model / rate-limit settings shared by all agents. The starred card is the active profile.": "Cài đặt định dạng / mô hình / giới hạn tốc độ dùng chung cho mọi tác tử. Thẻ có dấu sao là cấu hình đang hoạt động.",
+  "Notification channel configurations and delivery records are visible to administrators only.": "Cấu hình kênh thông báo và nhật ký gửi chỉ hiển thị với quản trị viên.",
+  "No skills yet": "Chưa có kỹ năng nào",
+  "Parameters": "Tham số",
+  "(no custom tools yet)": "(chưa có công cụ tùy chỉnh nào)",
+  "Description, parameter defaults and agent bindings": "Mô tả, giá trị mặc định tham số và liên kết tác tử",
+  "Variables (replaced with runtime data when rendered)": "Biến (được thay thế bằng dữ liệu thời gian chạy khi kết xuất)"
 }

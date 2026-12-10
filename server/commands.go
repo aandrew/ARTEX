@@ -56,9 +56,18 @@ func commandTaskFilter(v string) *int64 {
 
 // pgListLLMRecords returns paginated LLM call records.
 func (s *Server) pgListLLMRecords(w http.ResponseWriter, r *http.Request) {
+	if s.m == nil || s.m.PG() == nil {
+		writeJSON(w, 200, map[string]any{"records": []db.LLMRecord{}, "total": 0})
+		return
+	}
 	q := r.URL.Query()
 	page := atoiDefault(q.Get("page"), 0)
 	size := atoiDefault(q.Get("size"), 50)
+	if size <= 0 {
+		size = 50
+	} else if size > 200 {
+		size = 200
+	}
 	model := q.Get("model")
 	session := q.Get("session")
 	task := q.Get("task")
@@ -67,6 +76,11 @@ func (s *Server) pgListLLMRecords(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if !callerIsAdmin(r) {
+		for i := range records {
+			records[i].Error = ""
+		}
 	}
 	writeJSON(w, 200, map[string]any{"records": records, "total": total})
 }
@@ -121,10 +135,17 @@ func (s *Server) pgUsageStats(w http.ResponseWriter, r *http.Request) {
 // pgLLMTasks returns distinct recorded tasks with counts, for the page's task
 // picker (pick a task → filter the list, then delete its conversations).
 func (s *Server) pgLLMTasks(w http.ResponseWriter, r *http.Request) {
+	if s.m == nil || s.m.PG() == nil {
+		writeJSON(w, 200, map[string]any{"tasks": []db.LLMTask{}})
+		return
+	}
 	tasks, err := s.m.PG().LLMTasks()
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if tasks == nil {
+		tasks = []db.LLMTask{}
 	}
 	writeJSON(w, 200, map[string]any{"tasks": tasks})
 }

@@ -2903,5 +2903,16 @@
   "This permanently deletes the account and immediately revokes all of its active sessions.": "Cette action supprime définitivement le compte et révoque immédiatement toutes ses sessions actives.",
   "Please enter your username and password": "Veuillez saisir votre nom d'utilisateur et votre mot de passe",
   "Welcome back — enter your username and password to continue using ARTEX": "Bon retour — saisissez votre nom d'utilisateur et votre mot de passe pour continuer à utiliser ARTEX",
-  "Enter your username": "Saisissez votre nom d'utilisateur"
+  "Enter your username": "Saisissez votre nom d'utilisateur",
+  "No messages in this conversation": "Aucun message dans cette conversation",
+  "Read-only chat view": "Vue de discussion en lecture seule",
+  "Select a conversation on the left to inspect its transcript.": "Sélectionnez une conversation à gauche pour consulter sa transcription.",
+  "Admin role required to change target gate": "Le rôle administrateur est requis pour modifier le contrôle des cibles",
+  "Format / model / rate-limit settings shared by all agents. The starred card is the active profile.": "Paramètres de format / modèle / limite de débit partagés par tous les agents. La carte étoilée est le profil actif.",
+  "Notification channel configurations and delivery records are visible to administrators only.": "La configuration des canaux de notification et l'historique des envois sont réservés aux administrateurs.",
+  "No skills yet": "Aucune compétence pour le moment",
+  "Parameters": "Paramètres",
+  "(no custom tools yet)": "(aucun outil personnalisé pour le moment)",
+  "Description, parameter defaults and agent bindings": "Description, valeurs par défaut des paramètres et liaisons d'agents",
+  "Variables (replaced with runtime data when rendered)": "Variables (remplacées par les données d'exécution lors du rendu)"
 }

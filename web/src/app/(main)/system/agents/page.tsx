@@ -33,6 +33,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Agent } from "@/lib/types";
@@ -41,8 +42,19 @@ import { createAgentDialogReducer, initialCreateAgentDialogState } from "./_stat
 
 // AgentGridCard is one clickable tile opening the agent's editor drawer. Custom
 // (non-builtin) agents get a delete button.
-function AgentGridCard({ agent, onOpen, onDeleted }: { agent: Agent; onOpen: () => void; onDeleted: () => void }) {
+function AgentGridCard({
+  agent,
+  isAdmin,
+  onOpen,
+  onDeleted,
+}: {
+  agent: Agent;
+  isAdmin: boolean;
+  onOpen: () => void;
+  onDeleted: () => void;
+}) {
   async function del() {
+    if (!isAdmin) return;
     try {
       await api.deleteAgent(agent.key);
       toast.success(t('Agent "{name}" deleted', { name: agent.name }));
@@ -82,7 +94,7 @@ function AgentGridCard({ agent, onOpen, onDeleted }: { agent: Agent; onOpen: () 
           <span className="rounded border px-1.5 py-0.5">{t("Tools {count}", { count: agent.tool_count ?? 0 })}</span>
         </div>
       </button>
-      {!agent.builtin && (
+      {isAdmin && !agent.builtin && (
         <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button
@@ -200,6 +212,7 @@ function CreateAgentDialog({ onCreated }: { onCreated: (key: string) => void }) 
 }
 
 export default function AgentsPage() {
+  const isAdmin = useIsAdmin();
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [editKey, setEditKey] = React.useState<string | null>(null);
 
@@ -224,12 +237,14 @@ export default function AgentsPage() {
             {t("Prompts/configs for built-in agents, plus creating and managing custom conversational agents")}
           </p>
         </div>
-        <CreateAgentDialog
-          onCreated={(key) => {
-            reload();
-            setEditKey(key);
-          }}
-        />
+        {isAdmin && (
+          <CreateAgentDialog
+            onCreated={(key) => {
+              reload();
+              setEditKey(key);
+            }}
+          />
+        )}
       </div>
 
       <Card>
@@ -243,7 +258,7 @@ export default function AgentsPage() {
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {agents.map((a) => (
-                <AgentGridCard key={a.key} agent={a} onOpen={() => setEditKey(a.key)} onDeleted={reload} />
+                <AgentGridCard key={a.key} agent={a} isAdmin={isAdmin} onOpen={() => setEditKey(a.key)} onDeleted={reload} />
               ))}
             </div>
           )}

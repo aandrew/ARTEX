@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useIsAdmin } from "@/hooks/use-current-user";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { CHAT_SEND_MODE_OPTIONS, type ChatSendMode, setChatSendMode, useChatSendMode } from "@/lib/chat-send-mode";
@@ -35,6 +36,7 @@ function rich(s: string): React.ReactNode[] {
 }
 
 export default function SystemSettingsPage() {
+  const isAdmin = useIsAdmin();
   const [state, dispatch] = React.useReducer(systemSettingsPageReducer, initialSystemSettingsPageState);
   const {
     loaded,
@@ -67,6 +69,7 @@ export default function SystemSettingsPage() {
   const setSwitch = (key: SettingsSwitch, value: boolean) => dispatch({ type: "switchChanged", key, value });
 
   const saveWorkers = () => {
+    if (!isAdmin) return;
     const n = Number(workers);
     if (!Number.isInteger(n) || n <= 0) {
       toast.error(t("Concurrency must be an integer greater than 0"));
@@ -84,6 +87,7 @@ export default function SystemSettingsPage() {
   };
 
   const savePython = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "save" });
     api
       .setSettings({ python_interpreter: pyInterp.trim() })
@@ -95,6 +99,7 @@ export default function SystemSettingsPage() {
       .finally(() => dispatch({ type: "request/finished", key: "save" }));
   };
   const detectPython = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "save" });
     api
       .detectPython()
@@ -112,6 +117,7 @@ export default function SystemSettingsPage() {
   }, [apply]);
 
   const toggleTraffic = (v: boolean) => {
+    if (!isAdmin) return;
     setSwitch("trafficCapture", v); // optimistic
     dispatch({ type: "request/started", key: "save" });
     api
@@ -122,6 +128,7 @@ export default function SystemSettingsPage() {
   };
 
   const toggleInjectPlanner = (v: boolean) => {
+    if (!isAdmin) return;
     setSwitch("injectPlanner", v); // optimistic
     api
       .setSettings({ constraints_inject_planner: v })
@@ -130,6 +137,7 @@ export default function SystemSettingsPage() {
   };
 
   const toggleAgentTrafficBinding = (v: boolean) => {
+    if (!isAdmin) return;
     setSwitch("agentTrafficBinding", v);
     dispatch({ type: "request/started", key: "save" });
     api
@@ -146,6 +154,7 @@ export default function SystemSettingsPage() {
   };
 
   const toggleInjectWorker = (v: boolean) => {
+    if (!isAdmin) return;
     setSwitch("injectWorker", v); // optimistic
     api
       .setSettings({ constraints_inject_worker: v })
@@ -154,6 +163,7 @@ export default function SystemSettingsPage() {
   };
 
   const toggleNoaCompaction = (v: boolean) => {
+    if (!isAdmin) return;
     setSwitch("noaCompaction", v); // optimistic
     api
       .setSettings({ noa_compaction: v })
@@ -173,6 +183,7 @@ export default function SystemSettingsPage() {
 
   // Persist a web-search patch (enable and/or backend). Optimistic with refetch.
   const saveWebSearch = (patch: Partial<Settings>) => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "save" });
     api
       .setSettings(patch)
@@ -191,6 +202,7 @@ export default function SystemSettingsPage() {
   };
 
   const saveBraveKey = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "braveKey" });
     api
       .setSettings({ brave_search_api_key: braveKeyInput })
@@ -203,6 +215,7 @@ export default function SystemSettingsPage() {
   };
 
   const saveTavilyKey = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "tavilyKey" });
     api
       .setSettings({ tavily_search_api_key: tavilyKeyInput })
@@ -215,6 +228,7 @@ export default function SystemSettingsPage() {
   };
 
   const saveKeenableKey = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "keenableKey" });
     api
       .setSettings({ keenable_search_api_key: keenableKeyInput })
@@ -227,6 +241,7 @@ export default function SystemSettingsPage() {
   };
 
   const saveProxy = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "proxy" });
     api
       .setSettings({ web_search_proxy: proxyInput.trim() })
@@ -239,6 +254,7 @@ export default function SystemSettingsPage() {
   };
 
   const saveGlobalProxy = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "globalProxy" });
     api
       .setSettings({ global_proxy: globalProxyInput.trim() })
@@ -254,6 +270,7 @@ export default function SystemSettingsPage() {
 
   // Test the proxy currently in the field (the masked placeholder means the saved one). Saves nothing.
   const testGlobalProxy = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "globalProxyTest" });
     api
       .testGlobalProxy(globalProxyInput.trim())
@@ -272,6 +289,7 @@ export default function SystemSettingsPage() {
   // Run a real "test" search ("test") against the CURRENT form values (backend +
   // proxy + entered key), falling back to saved values server-side. Toasts result.
   const runTest = () => {
+    if (!isAdmin) return;
     dispatch({ type: "request/started", key: "test" });
     api
       .testWebSearch({
@@ -339,7 +357,7 @@ export default function SystemSettingsPage() {
               <Switch
                 id="traffic-capture"
                 checked={trafficCapture}
-                disabled={!loaded || saving}
+                disabled={!isAdmin || !loaded || saving}
                 onCheckedChange={toggleTraffic}
               />
             </div>
@@ -381,7 +399,7 @@ export default function SystemSettingsPage() {
               id="agent-traffic-binding"
               aria-describedby="agent-traffic-binding-description"
               checked={agentTrafficBinding}
-              disabled={!loaded || saving}
+              disabled={!isAdmin || !loaded || saving}
               onCheckedChange={toggleAgentTrafficBinding}
             />
           </CardContent>
@@ -423,20 +441,24 @@ export default function SystemSettingsPage() {
                 autoComplete="off"
                 placeholder={t("socks5://user:pass@host:1080 or http://host:port (empty = direct)")}
                 value={globalProxyInput}
-                disabled={!loaded || savingGlobalProxy}
+                disabled={!isAdmin || !loaded || savingGlobalProxy}
                 onChange={(e) => dispatch({ type: "globalProxyChanged", value: e.target.value })}
               />
-              <Button
-                type="button"
-                variant="outline"
-                onClick={testGlobalProxy}
-                disabled={!loaded || testingGlobalProxy || !globalProxyInput.trim()}
-              >
-                {testingGlobalProxy ? t("Testing…") : t("Test connection")}
-              </Button>
-              <Button type="button" onClick={saveGlobalProxy} disabled={!loaded || savingGlobalProxy}>
-                {t("Save")}
-              </Button>
+              {isAdmin && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={testGlobalProxy}
+                    disabled={!loaded || testingGlobalProxy || !globalProxyInput.trim()}
+                  >
+                    {testingGlobalProxy ? t("Testing…") : t("Test connection")}
+                  </Button>
+                  <Button type="button" onClick={saveGlobalProxy} disabled={!loaded || savingGlobalProxy}>
+                    {t("Save")}
+                  </Button>
+                </>
+              )}
             </div>
             <p className="text-muted-foreground text-xs">
               {globalProxyInput.trim()
@@ -474,7 +496,7 @@ export default function SystemSettingsPage() {
               <Switch
                 id="inject-planner"
                 checked={injectPlanner}
-                disabled={!loaded}
+                disabled={!isAdmin || !loaded}
                 onCheckedChange={toggleInjectPlanner}
               />
             </div>
@@ -485,7 +507,7 @@ export default function SystemSettingsPage() {
               <Switch
                 id="inject-worker"
                 checked={injectWorker}
-                disabled={!loaded}
+                disabled={!isAdmin || !loaded}
                 onCheckedChange={toggleInjectWorker}
               />
             </div>
@@ -517,7 +539,7 @@ export default function SystemSettingsPage() {
             <Switch
               id="noa-compaction"
               checked={noaCompaction}
-              disabled={!loaded}
+              disabled={!isAdmin || !loaded}
               onCheckedChange={toggleNoaCompaction}
             />
           </CardContent>
@@ -553,8 +575,9 @@ export default function SystemSettingsPage() {
               <Switch
                 id="web-search"
                 checked={webSearch}
-                disabled={!loaded || saving}
+                disabled={!isAdmin || !loaded || saving}
                 onCheckedChange={(v) => {
+                  if (!isAdmin) return;
                   dispatch({ type: "webSearchChanged", patch: { enabled: v } }); // optimistic
                   saveWebSearch({ web_search_enabled: v });
                 }}
@@ -566,8 +589,9 @@ export default function SystemSettingsPage() {
                 <Label className="text-sm font-normal text-muted-foreground">{t("Search source")}</Label>
                 <Select
                   value={backend}
-                  disabled={!loaded || saving}
+                  disabled={!isAdmin || !loaded || saving}
                   onValueChange={(v) => {
+                    if (!isAdmin) return;
                     dispatch({ type: "webSearchChanged", patch: { backend: v } }); // optimistic
                     saveWebSearch({ web_search_backend: v });
                   }}
@@ -617,24 +641,26 @@ export default function SystemSettingsPage() {
                   Brave Search API Key
                   {braveKeySet && <span className="ml-2 text-xs text-emerald-500">{t("Configured")}</span>}
                 </Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="brave-key"
-                    type="password"
-                    autoComplete="off"
-                    placeholder={braveKeySet ? t("Configured (leave empty to keep)") : t("Enter Brave API Key")}
-                    value={braveKeyInput}
-                    disabled={!loaded || savingKey}
-                    onChange={(e) => dispatch({ type: "apiKeyInputChanged", provider: "brave", input: e.target.value })}
-                  />
-                  <Button
-                    type="button"
-                    onClick={saveBraveKey}
-                    disabled={!loaded || savingKey || braveKeyInput.trim() === ""}
-                  >
-                    {t("Save")}
-                  </Button>
-                </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="brave-key"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={braveKeySet ? t("Configured (leave empty to keep)") : t("Enter Brave API Key")}
+                      value={braveKeyInput}
+                      disabled={!loaded || savingKey}
+                      onChange={(e) => dispatch({ type: "apiKeyInputChanged", provider: "brave", input: e.target.value })}
+                    />
+                    <Button
+                      type="button"
+                      onClick={saveBraveKey}
+                      disabled={!loaded || savingKey || braveKeyInput.trim() === ""}
+                    >
+                      {t("Save")}
+                    </Button>
+                  </div>
+                )}
                 {braveNeedsKey && (
                   <p className="text-xs text-amber-500">
                     {t(
@@ -654,28 +680,30 @@ export default function SystemSettingsPage() {
                   Tavily Search API Key
                   {tavilyKeySet && <span className="ml-2 text-xs text-emerald-500">{t("Configured")}</span>}
                 </Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="tavily-key"
-                    type="password"
-                    autoComplete="off"
-                    placeholder={
-                      tavilyKeySet ? t("Configured (leave empty to keep)") : t("Enter Tavily API Key (tvly-…)")
-                    }
-                    value={tavilyKeyInput}
-                    disabled={!loaded || savingTavilyKey}
-                    onChange={(e) =>
-                      dispatch({ type: "apiKeyInputChanged", provider: "tavily", input: e.target.value })
-                    }
-                  />
-                  <Button
-                    type="button"
-                    onClick={saveTavilyKey}
-                    disabled={!loaded || savingTavilyKey || tavilyKeyInput.trim() === ""}
-                  >
-                    {t("Save")}
-                  </Button>
-                </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="tavily-key"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={
+                        tavilyKeySet ? t("Configured (leave empty to keep)") : t("Enter Tavily API Key (tvly-…)")
+                      }
+                      value={tavilyKeyInput}
+                      disabled={!loaded || savingTavilyKey}
+                      onChange={(e) =>
+                        dispatch({ type: "apiKeyInputChanged", provider: "tavily", input: e.target.value })
+                      }
+                    />
+                    <Button
+                      type="button"
+                      onClick={saveTavilyKey}
+                      disabled={!loaded || savingTavilyKey || tavilyKeyInput.trim() === ""}
+                    >
+                      {t("Save")}
+                    </Button>
+                  </div>
+                )}
                 {webSearch && backend === "tavily" && !tavilyKeySet && (
                   <p className="text-xs text-amber-500">
                     {t(
@@ -695,30 +723,32 @@ export default function SystemSettingsPage() {
                   {t("Keenable Search API Key (optional)")}
                   {keenableKeySet && <span className="ml-2 text-xs text-emerald-500">{t("Configured")}</span>}
                 </Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="keenable-key"
-                    type="password"
-                    autoComplete="off"
-                    placeholder={
-                      keenableKeySet
-                        ? t("Configured (leave empty to keep)")
-                        : t("Optional: leave empty for the keyless endpoint")
-                    }
-                    value={keenableKeyInput}
-                    disabled={!loaded || savingKeenableKey}
-                    onChange={(e) =>
-                      dispatch({ type: "apiKeyInputChanged", provider: "keenable", input: e.target.value })
-                    }
-                  />
-                  <Button
-                    type="button"
-                    onClick={saveKeenableKey}
-                    disabled={!loaded || savingKeenableKey || keenableKeyInput.trim() === ""}
-                  >
-                    {t("Save")}
-                  </Button>
-                </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="keenable-key"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={
+                        keenableKeySet
+                          ? t("Configured (leave empty to keep)")
+                          : t("Optional: leave empty for the keyless endpoint")
+                      }
+                      value={keenableKeyInput}
+                      disabled={!loaded || savingKeenableKey}
+                      onChange={(e) =>
+                        dispatch({ type: "apiKeyInputChanged", provider: "keenable", input: e.target.value })
+                      }
+                    />
+                    <Button
+                      type="button"
+                      onClick={saveKeenableKey}
+                      disabled={!loaded || savingKeenableKey || keenableKeyInput.trim() === ""}
+                    >
+                      {t("Save")}
+                    </Button>
+                  </div>
+                )}
                 <p className="text-muted-foreground text-xs leading-relaxed">
                   {rich(
                     t(
@@ -740,12 +770,14 @@ export default function SystemSettingsPage() {
                     autoComplete="off"
                     placeholder={t("http://host:port or socks5://host:port (empty = direct)")}
                     value={proxyInput}
-                    disabled={!loaded || savingProxy}
+                    disabled={!isAdmin || !loaded || savingProxy}
                     onChange={(e) => dispatch({ type: "webSearchChanged", patch: { proxy: e.target.value } })}
                   />
-                  <Button type="button" onClick={saveProxy} disabled={!loaded || savingProxy}>
-                    {t("Save")}
-                  </Button>
+                  {isAdmin && (
+                    <Button type="button" onClick={saveProxy} disabled={!loaded || savingProxy}>
+                      {t("Save")}
+                    </Button>
+                  )}
                 </div>
                 <p className="text-muted-foreground text-xs">
                   {t(
@@ -755,7 +787,7 @@ export default function SystemSettingsPage() {
               </div>
             )}
 
-            {webSearch && (
+            {isAdmin && webSearch && (
               <div className="flex items-center justify-between gap-4 border-t pt-4">
                 <p className="text-muted-foreground text-xs">
                   {t('Run a real "test" search with the current config (source + proxy + key) to verify it works.')}
@@ -794,15 +826,19 @@ export default function SystemSettingsPage() {
                 className="font-mono text-sm"
                 placeholder={t("/usr/bin/python3 (empty = auto-detect)")}
                 value={pyInterp}
-                disabled={!loaded || saving}
+                disabled={!isAdmin || !loaded || saving}
                 onChange={(e) => dispatch({ type: "runtimeChanged", patch: { pythonInterpreter: e.target.value } })}
               />
-              <Button variant="outline" onClick={detectPython} disabled={!loaded || saving}>
-                {t("Re-detect")}
-              </Button>
-              <Button onClick={savePython} disabled={!loaded || saving}>
-                {t("Save")}
-              </Button>
+              {isAdmin && (
+                <>
+                  <Button variant="outline" onClick={detectPython} disabled={!loaded || saving}>
+                    {t("Re-detect")}
+                  </Button>
+                  <Button onClick={savePython} disabled={!loaded || saving}>
+                    {t("Save")}
+                  </Button>
+                </>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -829,12 +865,14 @@ export default function SystemSettingsPage() {
                 className="w-32 font-mono text-sm"
                 placeholder="3"
                 value={workers}
-                disabled={!loaded || savingWorkers}
+                disabled={!isAdmin || !loaded || savingWorkers}
                 onChange={(e) => dispatch({ type: "runtimeChanged", patch: { workers: e.target.value } })}
               />
-              <Button onClick={saveWorkers} disabled={!loaded || savingWorkers}>
-                {t("Save")}
-              </Button>
+              {isAdmin && (
+                <Button onClick={saveWorkers} disabled={!loaded || savingWorkers}>
+                  {t("Save")}
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -861,7 +899,13 @@ export default function SystemSettingsPage() {
             <Label htmlFor="chat-send-mode" className="text-sm font-normal text-muted-foreground">
               {t("Send mode")}
             </Label>
-            <Select value={sendMode} onValueChange={(v) => setChatSendMode(v as ChatSendMode)}>
+            <Select
+              value={sendMode}
+              disabled={!isAdmin}
+              onValueChange={(v) => {
+                if (isAdmin) setChatSendMode(v as ChatSendMode);
+              }}
+            >
               <SelectTrigger id="chat-send-mode" className="w-72">
                 <SelectValue />
               </SelectTrigger>
