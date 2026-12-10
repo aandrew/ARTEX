@@ -867,7 +867,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/auth/me", perm.ReadOnly, s.authMe)
 
 	// Admin user management routes
-	s.handle(mux, "GET /api/users", perm.ReadOnly, s.listUsers)
+	s.handle(mux, "GET /api/users", perm.Admin, s.listUsers)
 	s.handle(mux, "POST /api/users", perm.Admin, s.createUser)
 	s.handle(mux, "PATCH /api/users/{id}", perm.Admin, s.updateUser)
 	s.handle(mux, "POST /api/users/{id}/reset-password", perm.Admin, s.resetUserPassword)

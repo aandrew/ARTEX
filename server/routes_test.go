@@ -134,7 +134,6 @@ var wantReadOnlyRoutes = []string{
 	"GET /api/tools",
 	"GET /api/traffic",
 	"GET /api/traffic/hosts",
-	"GET /api/users",
 	"GET /api/visibility/skill/{name}",
 	"GET /api/visibility/{kind}/{id}",
 }
@@ -653,6 +652,8 @@ func TestReadOnlyDeniedOnAllSensitiveGETExceptions(t *testing.T) {
 	s, h, _, roTok := newBareRoleServer(t)
 
 	sensitiveGETs := []string{
+		// User roster — admin-only: /system/users is not a read-only surface
+		"/api/users",
 		// ScopeSentry outbound GETs
 		"/api/sync/scopesentry/status",
 		"/api/sync/scopesentry/projects",
@@ -909,7 +910,6 @@ func TestRoleMatrixAndStreaming(t *testing.T) {
 			"/api/commands/stats",
 			fmt.Sprintf("/api/llm/records/by-model?task=%s", task.ID),
 			fmt.Sprintf("/api/report?task=%s", task.ID),
-			"/api/users",
 			"/api/settings",
 			"/api/settings/noise",
 			"/api/proxy-pool",
