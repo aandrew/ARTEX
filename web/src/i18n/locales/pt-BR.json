@@ -2914,5 +2914,6 @@
   "Parameters": "Parâmetros",
   "(no custom tools yet)": "(nenhuma ferramenta personalizada ainda)",
   "Description, parameter defaults and agent bindings": "Descrição, padrões de parâmetros e vínculos de agentes",
-  "Variables (replaced with runtime data when rendered)": "Variáveis (substituídas por dados de execução ao renderizar)"
+  "Variables (replaced with runtime data when rendered)": "Variáveis (substituídas por dados de execução ao renderizar)",
+  "You must change your password before continuing to use ARTEX. Choose a new password of at least 12 characters.": "Você precisa alterar sua senha antes de continuar usando o ARTEX. Escolha uma nova senha com pelo menos 12 caracteres."
 }

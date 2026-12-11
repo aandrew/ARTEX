@@ -3,10 +3,10 @@
 # ARTEX user password reset script
 #
 # Updates password_hash in the users table for the target local username
-# (default: ARTEX), clears disabled_at, and revokes that user's active sessions
-# in user_sessions in one transaction. Fails loudly if the username does not
-# exist (or is not a local user). This script uses pgcrypto to generate the
-# bcrypt hash in-database, compatible with the backend (x/crypto/bcrypt).
+# (default: ARTEX), clears disabled_at, sets must_change_password = TRUE, and
+# revokes active sessions in user_sessions in one transaction. Fails loudly if
+# the username does not exist (or is not a local user). Uses pgcrypto to build
+# the bcrypt hash in-database, compatible with the backend (x/crypto/bcrypt).
 #
 # Two deployments:
 #   local (default) — host connects to the database directly with psql. Connection
@@ -144,11 +144,12 @@ NEWPASS_CHARS=$(printf '%s' "$NEWPASS" | LC_ALL=C tr -d '\200-\277' | wc -c)
 export ARTEX_RESET_NEWPASS="$NEWPASS"
 export ARTEX_RESET_USER="$TARGET_USER"
 
-# Generate bcrypt in-database, update the target local user row, and revoke
-# their active sessions in one transaction. Both values are auto-escaped with
-# :'var'. SELECT 1 / count(*) aborts with division_by_zero if no matching local
-# user exists. CREATE EXTENSION is idempotent; if the database role lacks
-# permission to create extensions it errors here.
+# Generate bcrypt in-database, update the target local user row (requiring a
+# password change on next login), and revoke their active sessions in one
+# transaction. Both values are auto-escaped with :'var'. SELECT 1 / count(*)
+# aborts with division_by_zero if no matching local user exists. CREATE
+# EXTENSION is idempotent; if the database role lacks permission to create
+# extensions it errors here.
 SQL=$(cat <<SQL
 \\set ON_ERROR_STOP on
 \\getenv newpw ARTEX_RESET_NEWPASS
@@ -157,9 +158,10 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 BEGIN;
 WITH upd AS (
   UPDATE users
-  SET password_hash = crypt(:'newpw', gen_salt('bf', $BCRYPT_COST)),
-      disabled_at   = NULL,
-      updated_at    = now()
+  SET password_hash        = crypt(:'newpw', gen_salt('bf', $BCRYPT_COST)),
+      disabled_at          = NULL,
+      must_change_password = TRUE,
+      updated_at           = now()
   WHERE lower(username) = lower(:'target_user')
     AND source = 'local'
   RETURNING id
@@ -280,4 +282,4 @@ else
 fi
 
 unset ARTEX_RESET_NEWPASS ARTEX_RESET_USER
-echo "✓ Password for user '${TARGET_USER}' has been reset (and account enabled). Existing sessions for '${TARGET_USER}' have been revoked; log in with the new password."
+echo "✓ Password for user '${TARGET_USER}' has been reset (and account enabled). Existing sessions for '${TARGET_USER}' have been revoked; log in with the new password and change it when prompted."

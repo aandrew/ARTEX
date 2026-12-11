@@ -2914,5 +2914,6 @@
   "Parameters": "Parametreler",
   "(no custom tools yet)": "(henüz özel araç yok)",
   "Description, parameter defaults and agent bindings": "Açıklama, parametre varsayılanları ve ajan bağlantıları",
-  "Variables (replaced with runtime data when rendered)": "Değişkenler (işlenirken çalışma zamanı verileriyle değiştirilir)"
+  "Variables (replaced with runtime data when rendered)": "Değişkenler (işlenirken çalışma zamanı verileriyle değiştirilir)",
+  "You must change your password before continuing to use ARTEX. Choose a new password of at least 12 characters.": "ARTEX'i kullanmaya devam etmeden önce parolanızı değiştirmeniz gerekir. En az 12 karakterli yeni bir parola seçin."
 }

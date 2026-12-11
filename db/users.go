@@ -14,7 +14,7 @@ import (
 )
 
 // Users, roles, identity-provider links and sessions (migrations 0029_users.sql,
-// 0030_users_roles.sql).
+// 0030_users_roles.sql, 0031_users_must_change_password.sql).
 
 // User sources: the only values the users.source CHECK allows.
 const (
@@ -112,39 +112,42 @@ func cutUTF8(s string, max int) string {
 // User is one row of users. PasswordHash is "" when the user has no local
 // password (an SSO-only account or an uninitialized install).
 type User struct {
-	ID           int64      `json:"id"`
-	Username     string     `json:"username"`
-	DisplayName  string     `json:"display_name"`
-	Email        *string    `json:"email,omitempty"`
-	PasswordHash string     `json:"-"`
-	Source       string     `json:"source"`
-	Role         string     `json:"role"`
-	IsBreakGlass bool       `json:"is_break_glass"`
-	DisabledAt   *time.Time `json:"disabled_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
+	ID                 int64      `json:"id"`
+	Username           string     `json:"username"`
+	DisplayName        string     `json:"display_name"`
+	Email              *string    `json:"email,omitempty"`
+	PasswordHash       string     `json:"-"`
+	Source             string     `json:"source"`
+	Role               string     `json:"role"`
+	IsBreakGlass       bool       `json:"is_break_glass"`
+	MustChangePassword bool       `json:"must_change_password"`
+	DisabledAt         *time.Time `json:"disabled_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
 }
 
 // NewUser holds the fields CreateUser writes. An empty PasswordHash stores
-// NULL; an empty Source means local; an empty Role defaults to RoleAdmin. The
-// break-glass flag is set only by migration seed or CreateFirstAdmin, never
-// through this API.
+// NULL; an empty Source means local; an empty Role defaults to RoleAdmin.
+// MustChangePassword defaults to false; set it to true when an administrator
+// supplies the initial password for another account. The break-glass flag is
+// set only by migration seed or CreateFirstAdmin, never through this API.
 type NewUser struct {
-	Username     string
-	DisplayName  string
-	Email        *string
-	PasswordHash string
-	Source       string
-	Role         string
+	Username           string
+	DisplayName        string
+	Email              *string
+	PasswordHash       string
+	Source             string
+	Role               string
+	MustChangePassword bool
 }
 
-const userCols = `id, username, display_name, email, COALESCE(password_hash, ''), source, role, is_break_glass, disabled_at, created_at, updated_at, last_login_at`
+const userCols = `id, username, display_name, email, COALESCE(password_hash, ''), source, role, is_break_glass, disabled_at, created_at, updated_at, last_login_at, must_change_password`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.PasswordHash, &u.Source,
-		&u.Role, &u.IsBreakGlass, &u.DisabledAt, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt); err != nil {
+		&u.Role, &u.IsBreakGlass, &u.DisabledAt, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt, &u.MustChangePassword); err != nil {
 		return nil, err
 	}
 	return &u, nil
@@ -194,9 +197,9 @@ func (d *DB) CreateUser(n NewUser) (*User, error) {
 	if n.PasswordHash != "" && source != UserSourceLocal {
 		return nil, fmt.Errorf("%w: only a local user can have a password", ErrUserInvalid)
 	}
-	u, err := scanUser(d.QueryRow(`INSERT INTO users (username, display_name, email, password_hash, source, role)
-VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6)
-RETURNING `+userCols, username, n.DisplayName, n.Email, n.PasswordHash, source, role))
+	u, err := scanUser(d.QueryRow(`INSERT INTO users (username, display_name, email, password_hash, source, role, must_change_password)
+VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7)
+RETURNING `+userCols, username, n.DisplayName, n.Email, n.PasswordHash, source, role, n.MustChangePassword))
 	if userUniqueViolation(err, "uq_users_username_lower") {
 		return nil, ErrUsernameTaken
 	}
@@ -432,17 +435,17 @@ func (d *DB) UpdateUser(id int64, role *string, disabled *bool) (*User, error) {
 	return updated, nil
 }
 
-// RotateUserPassword updates a local user's password hash and revokes all of
-// that user's active sessions in one transaction without touching the global
-// password epoch.
-func (d *DB) RotateUserPassword(id int64, hash string) (*User, error) {
+// rotateUserPassword updates a local user's password hash and
+// must_change_password flag and revokes all of that user's active sessions in
+// one transaction without touching the global password epoch.
+func (d *DB) rotateUserPassword(id int64, hash string, mustChange bool) (*User, error) {
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
-	u, err := scanUser(tx.QueryRow(`UPDATE users SET password_hash=NULLIF($2, ''), updated_at=now() WHERE id=$1 RETURNING `+userCols, id, hash))
+	u, err := scanUser(tx.QueryRow(`UPDATE users SET password_hash=NULLIF($2, ''), must_change_password=$3, updated_at=now() WHERE id=$1 RETURNING `+userCols, id, hash, mustChange))
 	if userCheckViolation(err, "users_password_local_only") {
 		return nil, fmt.Errorf("%w: only a local user can have a password", ErrUserInvalid)
 	}
@@ -459,6 +462,23 @@ func (d *DB) RotateUserPassword(id int64, hash string) (*User, error) {
 		return nil, err
 	}
 	return u, nil
+}
+
+// RotateUserPassword performs a self-service password rotation: it updates a
+// local user's password hash, clears must_change_password (FALSE, because the
+// account owner chose the new password), and revokes all of that user's active
+// sessions in one transaction without touching the global password epoch.
+func (d *DB) RotateUserPassword(id int64, hash string) (*User, error) {
+	return d.rotateUserPassword(id, hash, false)
+}
+
+// AdminResetUserPassword performs an administrator-issued password reset: it
+// updates a local user's password hash, sets must_change_password (TRUE,
+// because another party supplied the password so the user must replace it on
+// next sign-in), and revokes all of that user's active sessions in one
+// transaction without touching the global password epoch.
+func (d *DB) AdminResetUserPassword(id int64, hash string) (*User, error) {
+	return d.rotateUserPassword(id, hash, true)
 }
 
 // DeleteUser removes a user (cascading to user_sessions and user_identities) in

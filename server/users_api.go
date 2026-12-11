@@ -13,26 +13,28 @@ import (
 )
 
 type userDTO struct {
-	ID         int64      `json:"id"`
-	Username   string     `json:"username"`
-	Role       string     `json:"role"`
-	Disabled   bool       `json:"disabled"`
-	DisabledAt *time.Time `json:"disabled_at,omitempty"`
-	Source     string     `json:"source"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID                 int64      `json:"id"`
+	Username           string     `json:"username"`
+	Role               string     `json:"role"`
+	Disabled           bool       `json:"disabled"`
+	DisabledAt         *time.Time `json:"disabled_at,omitempty"`
+	MustChangePassword bool       `json:"must_change_password"`
+	Source             string     `json:"source"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 func toUserDTO(u db.User) userDTO {
 	return userDTO{
-		ID:         u.ID,
-		Username:   u.Username,
-		Role:       u.Role,
-		Disabled:   u.DisabledAt != nil,
-		DisabledAt: u.DisabledAt,
-		Source:     u.Source,
-		CreatedAt:  u.CreatedAt,
-		UpdatedAt:  u.UpdatedAt,
+		ID:                 u.ID,
+		Username:           u.Username,
+		Role:               u.Role,
+		Disabled:           u.DisabledAt != nil,
+		DisabledAt:         u.DisabledAt,
+		MustChangePassword: u.MustChangePassword,
+		Source:             u.Source,
+		CreatedAt:          u.CreatedAt,
+		UpdatedAt:          u.UpdatedAt,
 	}
 }
 
@@ -55,7 +57,9 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"users": out})
 }
 
-// POST /api/users — creates a new local user account.
+// POST /api/users — creates a new local user account with an admin-supplied
+// initial password and sets must_change_password so the user must replace it
+// before using the application.
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -93,11 +97,12 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := pg.CreateUser(db.NewUser{
-		Username:     username,
-		DisplayName:  username,
-		PasswordHash: string(hash),
-		Source:       db.UserSourceLocal,
-		Role:         req.Role,
+		Username:           username,
+		DisplayName:        username,
+		PasswordHash:       string(hash),
+		Source:             db.UserSourceLocal,
+		Role:               req.Role,
+		MustChangePassword: true,
 	})
 	if err != nil {
 		switch {
@@ -167,7 +172,10 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/users/{id}/reset-password — sets a new password for the target
-// local user and immediately revokes all of their sessions.
+// local user and immediately revokes all of their sessions. Sets
+// must_change_password when resetting another account; an admin resetting
+// their own password (p.UserID == id) chose that password themselves and does
+// not trigger a forced change.
 func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -176,6 +184,17 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathInt(r, "id")
 	if !ok || id <= 0 {
 		writeErr(w, 400, "invalid user id")
+		return
+	}
+	p, authed, err := s.requestPrincipal(r)
+	if err != nil {
+		// Fail closed on principal lookup error rather than silently flipping
+		// whether must_change_password is set.
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if !authed {
+		writeErr(w, 401, "Unauthorized")
 		return
 	}
 	var req struct {
@@ -198,7 +217,12 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "Password encryption failed")
 		return
 	}
-	if _, err := pg.RotateUserPassword(id, string(hash)); err != nil {
+	if p.UserID == id {
+		_, err = pg.RotateUserPassword(id, string(hash))
+	} else {
+		_, err = pg.AdminResetUserPassword(id, string(hash))
+	}
+	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrUserNotFound):
 			writeErr(w, 404, err.Error())

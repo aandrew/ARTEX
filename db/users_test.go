@@ -136,7 +136,7 @@ func TestUsersMigration0030RolesAndBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.IsDir() || e.Name() == "0030_users_roles.sql" {
+		if e.IsDir() || e.Name() >= "0030_" {
 			continue
 		}
 		data, err := fs.ReadFile(migrationsFS(), e.Name())
@@ -729,5 +729,165 @@ func TestUsersRolesLastAdminAndSessions(t *testing.T) {
 	}
 	if s, _ := d.GetSession("s-admin"); s == nil || !s.Active(time.Now()) {
 		t.Fatalf("admin session affected by RevokeUserSessions(viewer): %+v", s)
+	}
+}
+
+func TestUsersMigration0031MustChangePassword(t *testing.T) {
+	rawSchema, err := os.ReadFile("schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSchema), "must_change_password") {
+		t.Fatal("must_change_password DDL must live exclusively in db/migrations/, not db/schema.sql")
+	}
+
+	pre0031 := fstest.MapFS{}
+	entries, err := fs.ReadDir(migrationsFS(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || e.Name() >= "0031_" {
+			continue
+		}
+		data, err := fs.ReadFile(migrationsFS(), e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		pre0031[e.Name()] = &fstest.MapFile{Data: data}
+	}
+	mig0031, err := fs.ReadFile(migrationsFS(), "0031_users_must_change_password.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dsn := scratchDSN(t, "u0031_fpc")
+	d0, err := openWithMigrations(dsn, pre0031)
+	if err != nil {
+		t.Fatalf("open pre-0031: %v", err)
+	}
+	var colBefore bool
+	if err := d0.QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM information_schema.columns
+		WHERE table_name = 'users' AND column_name = 'must_change_password'
+	)`).Scan(&colBefore); err != nil || colBefore {
+		d0.Close()
+		t.Fatalf("must_change_password before 0031: exists=%v err=%v", colBefore, err)
+	}
+	if err := d0.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("open with 0031: %v", err)
+	}
+	defer d.Close()
+
+	var isNullable, colDefault string
+	if err := d.QueryRow(`SELECT is_nullable, column_default FROM information_schema.columns
+		WHERE table_name = 'users' AND column_name = 'must_change_password'`).Scan(&isNullable, &colDefault); err != nil {
+		t.Fatalf("inspect must_change_password column: %v", err)
+	}
+	if isNullable != "NO" || !strings.EqualFold(colDefault, "false") {
+		t.Fatalf("must_change_password nullable=%q default=%q, want NO / false", isNullable, colDefault)
+	}
+	artex := mustBreakGlass(t, d)
+	if artex.MustChangePassword {
+		t.Fatalf("existing seeded ARTEX row must_change_password = true, want false")
+	}
+
+	// Direct idempotent rerun of 0031 SQL.
+	if _, err := d.Exec(string(mig0031)); err != nil {
+		t.Fatalf("idempotent rerun of 0031: %v", err)
+	}
+}
+
+func TestUsersMustChangePasswordAndRotation(t *testing.T) {
+	_, d := openScratch(t, "users_fpc_rot")
+
+	// CreateFirstAdmin leaves must_change_password = false.
+	admin, _, created, err := d.CreateFirstAdmin("admin", "admin-hash-1", "auth.password_version")
+	if err != nil || !created || admin == nil {
+		t.Fatalf("CreateFirstAdmin = %+v, %v, %v", admin, created, err)
+	}
+	if admin.MustChangePassword {
+		t.Fatalf("CreateFirstAdmin must_change_password = true, want false")
+	}
+
+	// CreateUser defaults must_change_password to false; setting true persists true.
+	unflagged, err := d.CreateUser(NewUser{Username: "unflagged", PasswordHash: "h1", Role: RoleReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unflagged.MustChangePassword {
+		t.Fatalf("CreateUser default must_change_password = true, want false")
+	}
+	flagged, err := d.CreateUser(NewUser{Username: "flagged", PasswordHash: "h2", Role: RoleReadOnly, MustChangePassword: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !flagged.MustChangePassword {
+		t.Fatalf("CreateUser(MustChangePassword:true) returned false")
+	}
+	if got, err := d.GetUserByID(flagged.ID); err != nil || got == nil || !got.MustChangePassword {
+		t.Fatalf("GetUserByID(flagged) = %+v, %v; want MustChangePassword=true", got, err)
+	}
+
+	// AdminResetUserPassword sets must_change_password = TRUE and revokes only that user's live sessions.
+	if _, err := d.CreateSession("sess-admin", admin.ID, time.Now().Add(time.Hour), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateSession("sess-unflagged-1", unflagged.ID, time.Now().Add(time.Hour), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	resetU, err := d.AdminResetUserPassword(unflagged.ID, "h1-admin-reset")
+	if err != nil {
+		t.Fatalf("AdminResetUserPassword: %v", err)
+	}
+	if !resetU.MustChangePassword || resetU.PasswordHash != "h1-admin-reset" {
+		t.Fatalf("after AdminResetUserPassword: %+v", resetU)
+	}
+	if s, _ := d.GetSession("sess-unflagged-1"); s == nil || s.RevokedAt == nil {
+		t.Fatalf("target session after AdminResetUserPassword = %+v, want revoked", s)
+	}
+	if s, _ := d.GetSession("sess-admin"); s == nil || !s.Active(time.Now()) {
+		t.Fatalf("other user's session affected by AdminResetUserPassword: %+v", s)
+	}
+
+	// RotateUserPassword clears must_change_password = FALSE and revokes only that user's live sessions.
+	if _, err := d.CreateSession("sess-unflagged-2", unflagged.ID, time.Now().Add(time.Hour), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	rotU, err := d.RotateUserPassword(unflagged.ID, "h1-self-rotated")
+	if err != nil {
+		t.Fatalf("RotateUserPassword: %v", err)
+	}
+	if rotU.MustChangePassword || rotU.PasswordHash != "h1-self-rotated" {
+		t.Fatalf("after RotateUserPassword: %+v", rotU)
+	}
+	if s, _ := d.GetSession("sess-unflagged-2"); s == nil || s.RevokedAt == nil {
+		t.Fatalf("target session after RotateUserPassword = %+v, want revoked", s)
+	}
+	if s, _ := d.GetSession("sess-admin"); s == nil || !s.Active(time.Now()) {
+		t.Fatalf("other user's session affected by RotateUserPassword: %+v", s)
+	}
+
+	// Both wrappers preserve ErrUserNotFound and users_password_local_only (ErrUserInvalid).
+	sso, err := d.CreateUser(NewUser{Username: "sso-rot", Source: UserSourceOIDC, Role: RoleReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AdminResetUserPassword(-1, "h"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("AdminResetUserPassword(missing) = %v, want ErrUserNotFound", err)
+	}
+	if _, err := d.RotateUserPassword(-1, "h"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("RotateUserPassword(missing) = %v, want ErrUserNotFound", err)
+	}
+	if _, err := d.AdminResetUserPassword(sso.ID, "h"); !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("AdminResetUserPassword(SSO) = %v, want ErrUserInvalid", err)
+	}
+	if _, err := d.RotateUserPassword(sso.ID, "h"); !errors.Is(err, ErrUserInvalid) {
+		t.Fatalf("RotateUserPassword(SSO) = %v, want ErrUserInvalid", err)
 	}
 }

@@ -2001,6 +2001,7 @@ export interface AuthMe {
   id: number;
   username: string;
   role: UserRole;
+  must_change_password?: boolean;
 }
 
 export interface UserAccount {
@@ -2009,6 +2010,7 @@ export interface UserAccount {
   role: UserRole;
   disabled: boolean;
   disabled_at?: string | null;
+  must_change_password?: boolean;
   source: string;
   created_at: string;
   updated_at: string;

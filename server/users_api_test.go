@@ -253,9 +253,20 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 
 	// Non-admin (readonly) is forbidden on every /api/users* endpoint, the roster
 	// read included: /system/users is admin-only, so GET must 403 like the mutations.
+	// Complete the forced password change first so we exercise the role check rather
+	// than the forced-password-change gate.
 	w = doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-pass-1234"}`)
 	if w.Code != 200 {
 		t.Fatalf("login viewer: %d %s", w.Code, w.Body.String())
+	}
+	viewerInitTok := decodeToken(t, w)
+	if w := doAuthedJSON(t, h, "POST", "/api/auth/change-password", viewerInitTok,
+		`{"old_password":"viewer-pass-1234","new_password":"viewer-pass-5678"}`); w.Code != 200 {
+		t.Fatalf("viewer initial change-password: %d %s", w.Code, w.Body.String())
+	}
+	w = doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-pass-5678"}`)
+	if w.Code != 200 {
+		t.Fatalf("login viewer after initial password change: %d %s", w.Code, w.Body.String())
 	}
 	viewerTok := decodeToken(t, w)
 	for _, tc := range []struct {
@@ -270,6 +281,9 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 		rec := doAuthedJSON(t, h, tc.method, tc.path, viewerTok, tc.body)
 		if rec.Code != 403 {
 			t.Errorf("readonly %s %s: status=%d want 403; body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "Password change required") {
+			t.Errorf("readonly %s %s hit password-change gate instead of role check: %s", tc.method, tc.path, rec.Body.String())
 		}
 	}
 
@@ -306,8 +320,9 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 		t.Fatal("role change on viewer must not revoke admin1's session")
 	}
 
-	// Reset password revokes target user's sessions and sets the new password.
-	w = doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-pass-1234"}`)
+	// Reset password revokes target user's sessions and sets the new password
+	// with must_change_password=true.
+	w = doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-pass-5678"}`)
 	if w.Code != 200 {
 		t.Fatalf("relogin viewer: %d %s", w.Code, w.Body.String())
 	}
@@ -322,12 +337,23 @@ func TestUsersAPICRUDGuardsAndNonAdminForbidden(t *testing.T) {
 	if !s.sessionOK(admin1Tok) {
 		t.Fatal("reset-password on viewer must not revoke admin1's session")
 	}
-	if w := doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-pass-1234"}`); w.Code != 401 {
+	if w := doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-pass-5678"}`); w.Code != 401 {
 		t.Fatalf("old password still accepted after reset: %d", w.Code)
 	}
 	w = doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-reset-9999"}`)
 	if w.Code != 200 {
 		t.Fatalf("new password login after reset: %d %s", w.Code, w.Body.String())
+	}
+	viewerResetTok := decodeToken(t, w)
+	// Complete the forced password change so viewer's session can reach the
+	// break-glass guard below (instead of being stopped with 403 by requireAuth).
+	if w := doAuthedJSON(t, h, "POST", "/api/auth/change-password", viewerResetTok,
+		`{"old_password":"viewer-reset-9999","new_password":"viewer-final-1234"}`); w.Code != 200 {
+		t.Fatalf("viewer post-reset change-password: %d %s", w.Code, w.Body.String())
+	}
+	w = doAuthedJSON(t, h, "POST", "/api/auth/login", "", `{"username":"viewer","password":"viewer-final-1234"}`)
+	if w.Code != 200 {
+		t.Fatalf("viewer login after post-reset password change: %d %s", w.Code, w.Body.String())
 	}
 	viewerTok3 := decodeToken(t, w)
 

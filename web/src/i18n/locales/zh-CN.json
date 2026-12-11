@@ -2914,5 +2914,6 @@
   "Parameters": "参数",
   "(no custom tools yet)": "（暂无自定义工具）",
   "Description, parameter defaults and agent bindings": "描述、参数默认值与 Agent 绑定",
-  "Variables (replaced with runtime data when rendered)": "变量（渲染时自动替换为运行时数据）"
+  "Variables (replaced with runtime data when rendered)": "变量（渲染时自动替换为运行时数据）",
+  "You must change your password before continuing to use ARTEX. Choose a new password of at least 12 characters.": "继续使用 ARTEX 之前必须修改密码。请设置至少 12 个字符的新密码。"
 }

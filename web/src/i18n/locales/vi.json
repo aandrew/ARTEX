@@ -2914,5 +2914,6 @@
   "Parameters": "Tham số",
   "(no custom tools yet)": "(chưa có công cụ tùy chỉnh nào)",
   "Description, parameter defaults and agent bindings": "Mô tả, giá trị mặc định tham số và liên kết tác tử",
-  "Variables (replaced with runtime data when rendered)": "Biến (được thay thế bằng dữ liệu thời gian chạy khi kết xuất)"
+  "Variables (replaced with runtime data when rendered)": "Biến (được thay thế bằng dữ liệu thời gian chạy khi kết xuất)",
+  "You must change your password before continuing to use ARTEX. Choose a new password of at least 12 characters.": "Bạn phải đổi mật khẩu trước khi tiếp tục sử dụng ARTEX. Hãy chọn mật khẩu mới có ít nhất 12 ký tự."
 }

@@ -6,6 +6,7 @@ import * as React from "react";
 import { AppSidebar } from "@/app/(main)/_components/sidebar/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { CurrentUserProvider } from "@/hooks/use-current-user";
+import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
 import { getClientCookie } from "@/lib/cookie.client";
 import {
@@ -30,20 +31,38 @@ function readPref<T extends string>(key: string, allowed: readonly T[], fallback
 }
 
 export default function Layout({ children }: Readonly<{ children: ReactNode }>) {
-  // Client-side auth gate — replaces the Next proxy/middleware that static export
-  // disables. No token → bounce to /login; render nothing until confirmed so no
-  // protected UI (or its API calls) flashes for a logged-out visitor.
+  // Client-side auth & forced-password-change gate — replaces the Next
+  // proxy/middleware that static export disables. No token → bounce to /login;
+  // must_change_password → bounce to /change-password; render nothing until
+  // confirmed so no protected UI (or its API calls) flashes.
   const [authed, setAuthed] = React.useState(false);
   React.useEffect(() => {
-    if (auth.getToken()) {
-      setAuthed(true);
-    } else {
+    if (!auth.getToken()) {
       // When the client-side guard sees a logged-out state, the cookie must be cleared too: otherwise proxy.ts, going
       // by "cookie exists" alone, would bounce us from /login back to the main UI and ping-pong with this guard
       // in an infinite redirect → blank screen (triggered when cookie and localStorage disagree).
       auth.clearToken();
       window.location.href = "/login";
+      return;
     }
+    let live = true;
+    api
+      .me()
+      .then((me) => {
+        if (!live) return;
+        if (me.must_change_password) {
+          window.location.replace("/change-password");
+          return;
+        }
+        setAuthed(true);
+      })
+      .catch(() => {
+        // 401 is handled by apiFetch -> clearSession() -> /login.
+        // Stay closed on other errors so protected UI never flashes unverified.
+      });
+    return () => {
+      live = false;
+    };
   }, []);
 
   const defaultOpen = typeof document === "undefined" ? true : getClientCookie("sidebar_state") !== "false";

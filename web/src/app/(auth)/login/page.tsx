@@ -5,6 +5,7 @@ import { useEffect, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
 
 import { AlertTriangle, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -42,7 +43,9 @@ export default function LoginPage() {
   }, [termsOpen]);
 
   useEffect(() => {
-    // Already signed in — go straight to the main UI (static export has no middleware to do this redirect).
+    // Already signed in — send through the main layout, which calls api.me()
+    // and routes accounts that still owe a password change to /change-password
+    // (single client-side gate, so no bypass exists).
     const token = auth.getToken();
     if (token) {
       // localStorage may still hold credentials while the cookie is gone. Sync first, then start a fresh request,
@@ -50,6 +53,14 @@ export default function LoginPage() {
       auth.setToken(token);
       window.location.replace("/function/tasks");
       return;
+    }
+    try {
+      if (sessionStorage.getItem("artex_password_changed") === "1") {
+        sessionStorage.removeItem("artex_password_changed");
+        toast.success(t("Password changed. Please sign in again."));
+      }
+    } catch {
+      // Ignore storage restrictions.
     }
     api
       .authStatus()
@@ -73,9 +84,9 @@ export default function LoginPage() {
     }
     dispatch({ type: "submitStarted" });
     try {
-      const { token } = await api.login(trimmedUsername, password);
+      const { token, must_change_password } = await api.login(trimmedUsername, password);
       auth.setToken(token);
-      window.location.replace("/function/tasks");
+      window.location.replace(must_change_password ? "/change-password" : "/function/tasks");
     } catch {
       dispatch({ type: "submitFailed", error: t("Incorrect username or password") });
     } finally {

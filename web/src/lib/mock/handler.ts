@@ -1092,8 +1092,10 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
 
   // ── auth: let the demo go straight to the main UI ──
   if (path === "/auth/status") return { initialized: true };
-  if (path === "/auth/me" && m === "GET") return { id: 1, username: "ARTEX", role: "admin" };
-  if (path === "/auth/login" || path === "/auth/init") return { token: "mock-demo" };
+  if (path === "/auth/me" && m === "GET")
+    return { id: 1, username: "ARTEX", role: "admin", must_change_password: false };
+  if (path === "/auth/login") return { token: "mock-demo", must_change_password: false };
+  if (path === "/auth/init") return { token: "mock-demo" };
   if (path === "/auth/change-password") return { ok: true };
   if (path === "/target-gate/posture" && m === "GET") return getMockTargetGatePosture(mockTasks);
 

@@ -52,9 +52,10 @@ const (
 
 // principal is the authenticated caller attached to a request context.
 type principal struct {
-	UserID   int64
-	Username string
-	Role     string
+	UserID             int64
+	Username           string
+	Role               string
+	MustChangePassword bool
 }
 
 type principalCtxKey struct{}
@@ -224,11 +225,17 @@ const (
 )
 
 // sessionClaims carries the global password version (emergency epoch), user id,
-// and standard JWT claims. Per-user session revocation is backed by user_sessions
-// rows keyed by ID (jti).
+// forced password change flag, and standard JWT claims. Per-user session
+// revocation is backed by user_sessions rows keyed by ID (jti).
+//
+// Carrying MustChangePassword in the token is safe because the flag can only
+// change in the same transaction that revokes that user's sessions
+// (RotateUserPassword / AdminResetUserPassword / reset-password.sh), so a
+// token carrying it can never go stale.
 type sessionClaims struct {
-	UID int64 `json:"uid,omitempty"`
-	Pwd int64 `json:"pwd"`
+	UID                int64 `json:"uid,omitempty"`
+	Pwd                int64 `json:"pwd"`
+	MustChangePassword bool  `json:"pwchg,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -236,19 +243,21 @@ type sessionClaims struct {
 // version and to the session row jti, expiring at exp. A token without a jti
 // is refused here, so no new token can skip the session row.
 func signSessionJWT(key []byte, version int64, jti string, exp time.Time) (string, error) {
-	return signSessionJWTForUser(key, 0, artexUsername, version, jti, exp)
+	return signSessionJWTForUser(key, 0, artexUsername, version, jti, exp, false)
 }
 
 // signSessionJWTForUser issues an HS256 token for userID/username, bound to the
-// global password epoch version and to the session row jti, expiring at exp.
-// A token without a jti is refused here, so no new token can skip the session row.
-func signSessionJWTForUser(key []byte, userID int64, username string, version int64, jti string, exp time.Time) (string, error) {
+// global password epoch version, the forced-password-change flag, and the
+// session row jti, expiring at exp. A token without a jti is refused here, so
+// no new token can skip the session row.
+func signSessionJWTForUser(key []byte, userID int64, username string, version int64, jti string, exp time.Time, mustChangePassword bool) (string, error) {
 	if jti == "" {
 		return "", errors.New("session token without a session id")
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
-		UID: userID,
-		Pwd: version,
+		UID:                userID,
+		Pwd:                version,
+		MustChangePassword: mustChangePassword,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    jwtIssuer,
 			Audience:  jwt.ClaimStrings{jwtAudience},
@@ -358,13 +367,25 @@ func (s *Server) checkSessionPrincipal(token string) (*sessionClaims, principal,
 			if !db.ValidRole(role) {
 				return nil, principal{}, nil
 			}
-			return claims, principal{UserID: u.ID, Username: u.Username, Role: role}, nil
+			return claims, principal{
+				UserID:             u.ID,
+				Username:           u.Username,
+				Role:               role,
+				MustChangePassword: u.MustChangePassword || claims.MustChangePassword,
+			}, nil
 		}
-		return claims, principal{Username: claims.Subject, Role: db.RoleAdmin}, nil
+		return claims, principal{
+			Username:           claims.Subject,
+			Role:               db.RoleAdmin,
+			MustChangePassword: claims.MustChangePassword,
+		}, nil
 	}
 	p, active, err := s.sessionPrincipal(claims.ID, claims)
 	if err != nil || !active {
 		return nil, principal{}, err
+	}
+	if claims.MustChangePassword {
+		p.MustChangePassword = true
 	}
 	return claims, p, nil
 }
@@ -495,9 +516,10 @@ func (s *Server) sessionPrincipal(id string, claims *sessionClaims) (principal, 
 		return principal{}, false, nil
 	}
 	p := principal{
-		UserID:   sess.UserID,
-		Username: username,
-		Role:     role,
+		UserID:             sess.UserID,
+		Username:           username,
+		Role:               role,
+		MustChangePassword: claims != nil && claims.MustChangePassword,
 	}
 	s.sessCache.rememberPrincipal(id, gen, now, sess.ExpiresAt, p)
 	return p, true, nil
@@ -732,7 +754,7 @@ func (s *Server) issueSessionForUser(r *http.Request, u *db.User, version int64)
 		}
 		return "", err
 	}
-	return signSessionJWTForUser(s.jwtKey, u.ID, u.Username, version, jti, exp)
+	return signSessionJWTForUser(s.jwtKey, u.ID, u.Username, version, jti, exp, u.MustChangePassword)
 }
 
 var errAccountDisabled = errors.New("account is disabled")
@@ -883,9 +905,29 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// requireAuth wraps h with JWT validation.
+// passwordChangeAllowed reports whether a request may proceed while the
+// authenticated principal has MustChangePassword set. Only the calls needed
+// by the forced change-password screen and liveness probes are permitted.
+func passwordChangeAllowed(method, path string) bool {
+	switch path {
+	case "/api/auth/me":
+		return method == http.MethodGet
+	case "/api/auth/change-password", "/api/auth/logout":
+		return method == http.MethodPost
+	case "/api/health", "/api/ready":
+		return true
+	default:
+		return false
+	}
+}
+
+// requireAuth wraps h with JWT validation and forced-password-change
+// enforcement.
 // /api/auth/* (except /api/auth/me, /api/auth/change-password and
-// /api/auth/logout), /api/health and /api/ready are exempt.
+// /api/auth/logout), /api/health and /api/ready are exempt from authentication.
+// For authenticated principals with MustChangePassword set, only
+// GET /api/auth/me, POST /api/auth/change-password, POST /api/auth/logout,
+// /api/health and /api/ready are allowed; every other route is refused with 403.
 // The session is only ever the bearer token (extractToken), so a foreign page
 // cannot act with the operator's session through a cookie the browser attaches
 // on its own.
@@ -910,13 +952,18 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			writeErr(w, 401, "token is invalid or expired")
 			return
 		}
+		if pr.MustChangePassword && !passwordChangeAllowed(r.Method, p) {
+			writeErr(w, 403, "Password change required before continuing")
+			return
+		}
 		ctx := context.WithValue(r.Context(), sessionClaimsKey{}, claims)
 		ctx = context.WithValue(ctx, principalCtxKey{}, pr)
 		h.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-// GET /api/auth/me — returns the authenticated caller's identity and role.
+// GET /api/auth/me — returns the authenticated caller's identity, role, and
+// whether a forced password change is pending.
 func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 	p, ok, err := s.requestPrincipal(r)
 	if err != nil {
@@ -928,9 +975,10 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"id":       p.UserID,
-		"username": p.Username,
-		"role":     p.Role,
+		"id":                   p.UserID,
+		"username":             p.Username,
+		"role":                 p.Role,
+		"must_change_password": p.MustChangePassword,
 	})
 }
 
@@ -1122,8 +1170,10 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/auth/change-password — changes the caller's own password. Requires
 // a valid session (enforced by requireAuth, with requestPrincipal falling back
-// to token validation if called directly) AND the current password. Revokes
-// only the caller's sessions without bumping the global password epoch.
+// to token validation if called directly) AND the current password. Clears
+// must_change_password and revokes only the caller's sessions in the same
+// transaction without bumping the global password epoch, so any stale token
+// carrying the old pwchg claim immediately stops working.
 func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -1337,5 +1387,5 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, lookupUser func(s
 		issueSessionFailed(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"token": tok})
+	writeJSON(w, 200, map[string]any{"token": tok, "must_change_password": u.MustChangePassword})
 }
