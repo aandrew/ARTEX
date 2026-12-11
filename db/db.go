@@ -417,6 +417,43 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
 	"api-recon": {"pentest", "worker"},
+
+	// Vuln-class hunting playbooks ported from azrielnan/artex-ko-main (AGPL-3.0)
+	// and adapted to this repo's runtime contract. Same executor agents as api-recon:
+	// the playbooks drive shell/HTTP work, which only worker and pentest do — planner,
+	// goals, reporter and retester are deliberately not seeded.
+	"hunt-ssrf":                {"pentest", "worker"},
+	"hunt-idor":                {"pentest", "worker"},
+	"hunt-auth-bypass":         {"pentest", "worker"},
+	"hunt-jwt-crypto":          {"pentest", "worker"},
+	"hunt-oauth":               {"pentest", "worker"},
+	"hunt-saml":                {"pentest", "worker"},
+	"hunt-mfa-bypass":          {"pentest", "worker"},
+	"hunt-race-condition":      {"pentest", "worker"},
+	"hunt-cache-poison":        {"pentest", "worker"},
+	"hunt-http-smuggling":      {"pentest", "worker"},
+	"hunt-prototype-pollution": {"pentest", "worker"},
+	"hunt-file-upload":         {"pentest", "worker"},
+	"hunt-business-logic":      {"pentest", "worker"},
+	"hunt-graphql":             {"pentest", "worker"},
+	"hunt-websocket":           {"pentest", "worker"},
+	"hunt-deserialization":     {"pentest", "worker"},
+
+	// Internal-network / Active Directory testing, translated from wpsec/ARTEX-Pro
+	// (AGPL-3.0; itself a rewrite of Anthropic-Cybersecurity-Skills).
+	"conducting-internal-network-penetration-test": {"pentest", "worker"},
+
+	// Canonical REA methodology (morluto/rea, MIT). Visible to the same agents as the
+	// existing `rea` adapter skill; the `mcps: rea` gate still controls whether the
+	// server's tools unlock.
+	"reverse-engineer-anything": {"pentest", "worker"},
+
+	// Defensive review pack (Ed-Marcavage/agentic-soc, MIT): code, identity-flow and
+	// log review rather than target work.
+	"exposed-attack-map-review":     {"pentest", "worker"},
+	"account-flow-abuse-review":     {"pentest", "worker"},
+	"cloud-credential-reach-review": {"pentest", "worker"},
+	"agentic-intrusion-hunt":        {"pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
