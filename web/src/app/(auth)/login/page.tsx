@@ -51,7 +51,7 @@ export default function LoginPage() {
       // localStorage may still hold credentials while the cookie is gone. Sync first, then start a fresh request,
       // so a server-side guard or route cache cannot bounce the redirect back to the login page still in its checking state.
       auth.setToken(token);
-      window.location.replace("/function/tasks");
+      window.location.replace("/dashboard");
       return;
     }
     try {
@@ -86,7 +86,7 @@ export default function LoginPage() {
     try {
       const { token, must_change_password } = await api.login(trimmedUsername, password);
       auth.setToken(token);
-      window.location.replace(must_change_password ? "/change-password" : "/function/tasks");
+      window.location.replace(must_change_password ? "/change-password" : "/dashboard");
     } catch {
       dispatch({ type: "submitFailed", error: t("Incorrect username or password") });
     } finally {
