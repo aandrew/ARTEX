@@ -51,10 +51,11 @@ services:
     # feature/force-password-change stack cherry-picked onto this branch (auth cleanup,
     # read-only widening, roles fix, skill packs, FPC, dashboard UX), fpc-e2e 25/25.
     # Migration 0031 (users.must_change_password) applies on boot. Overlay:
-    # artex-worker-recon-deploy/Dockerfile.artex-fpc. 38 packs in /app/skills.
+    # artex-worker-recon-deploy/Dockerfile.artex-main-roles (binary + skills refresh).
+    # Skills in /app/skills mirror the checkout's skills/ exactly (36 packs, ext4).
     # Rollback: restore the previous line and
     # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex`.
-    image: artex-main-roles:0.7.1-9abdcee2-ext3
+    image: artex-main-roles:0.7.1-9abdcee2-ext4
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:

@@ -418,6 +418,11 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 var builtinSkillVisibility = map[string][]string{
 	"api-recon": {"pentest", "worker"},
 
+	// BlueScope external-perimeter recon playbook (added with the KEV attribution
+	// work). The user enabled it on pentest + worker in production before it was
+	// seeded; this makes that choice the default for fresh databases too.
+	"bluescope-ext-perimeter": {"pentest", "worker"},
+
 	// Vuln-class hunting playbooks ported from azrielnan/artex-ko-main (AGPL-3.0)
 	// and adapted to this repo's runtime contract. Same executor agents as api-recon:
 	// the playbooks drive shell/HTTP work, which only worker and pentest do — planner,
@@ -454,6 +459,9 @@ var builtinSkillVisibility = map[string][]string{
 	"account-flow-abuse-review":     {"pentest", "worker"},
 	"cloud-credential-reach-review": {"pentest", "worker"},
 	"agentic-intrusion-hunt":        {"pentest", "worker"},
+
+	// Multi-host fleet planning guidance: visible to orchestrators only (inert on single host).
+	"fleet-engagement": {"planner", "mainagent"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

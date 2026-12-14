@@ -14,7 +14,16 @@ i.e. production content + exactly two cherry-picked commits:
 | `9abdcee2` (from artex-fork `5843a357`) | Hosts screen: runner `GET /v1/nodes`, panel `GET /api/sandbox/nodes` (`perm.ReadOnly` — reader role sees the admin body), `/system/hosts` page, Helm chart read-only nodes ClusterRole |
 
 Also baked in (already committed on this lineage, panel image simply picks them up):
-KEV skill `bluescope-ext-perimeter` from `69cd161b` — first panel image to carry it.
+KEV skill `bluescope-ext-perimeter` from `69cd161b`. **CORRECTION (same day, ext4): the
+original build did NOT carry it.** The overlay recipe replaced only `/app/artex`; the
+skills layer comes from the base image, which predated the KEV commit — the image
+shipped without `bluescope-ext-perimeter` (toggled on in production) and with stale
+`php2shell`. Fixed by image `artex-main-roles:0.7.1-9abdcee2-ext4`
+(base `-ext3` + `rm -rf /app/skills` + `COPY` of the committed `skills/`, built via
+`git archive HEAD skills`): 36 packs, bluescope restored, php2shell gone, verified live
+after `--no-deps artex` recreate. Recipe corrected in
+`artex-worker-recon-deploy/Dockerfile.artex-main-roles` (skills refresh is now a required
+layer, with a post-build diff check).
 
 ## Images
 
