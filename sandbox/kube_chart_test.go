@@ -45,19 +45,26 @@ func TestKubeChartPolicy(t *testing.T) {
 		{"public", "34.118.224.1", []string{`sandbox.clusterCIDRs=["10.8.0.0/14","34.118.224.0/20","FD00:10:42::/56"]`,
 			`sandbox.proxyDeniedCIDRs=["35.200.0.0/16","34.118.0.0/16","198.51.100.7/24","35.200.1.0/24"]`,
 			`networkPolicy.apiServerCIDRs=["34.118.224.1/32"]`}},
+		// Multi-host ReadWriteMany fleet with per-node worker cap enabled.
+		{"fleet-rwx", "10.43.0.1", []string{`sandbox.clusterCIDRs=["10.42.0.0/16","10.43.0.0/16","172.18.0.0/16"]`,
+			`networkPolicy.apiServerCIDRs=["10.43.0.1/32","172.18.0.2/32"]`,
+			`persistence.sandbox.accessMode="ReadWriteMany"`,
+			`runner.perNodeTaskLimit=2`}},
 	} {
 		t.Run(set.name, func(t *testing.T) { checkChartPolicy(t, helm, set.serviceHost, set.values) })
 	}
 }
 
-// chartPolicy is the data of the admission policies (their JSON variables).
+// chartPolicy is the data of the admission policies (their JSON variables and
+// task-pods CEL validation expressions).
 type chartPolicy struct {
-	WorkerVolumes map[string]struct{ MountPath, SizeLimit string }
-	WorkerEnv     [][2]string // name, RE2 pattern of the value
-	ProxyEnv      []string
-	NeverCIDRs    []string
-	ProxyProbes   [][]string
-	runnerEnv     map[string]string
+	WorkerVolumes      map[string]struct{ MountPath, SizeLimit string }
+	WorkerEnv          [][2]string // name, RE2 pattern of the value
+	ProxyEnv           []string
+	NeverCIDRs         []string
+	ProxyProbes        [][]string
+	TaskPodValidations []string
+	runnerEnv          map[string]string
 }
 
 func renderChartPolicy(t *testing.T, helm string, values []string) chartPolicy {
@@ -92,8 +99,9 @@ func renderChartPolicy(t *testing.T, helm string, values []string) chartPolicy {
 			Kind     string
 			Metadata struct{ Name string }
 			Spec     struct {
-				Variables []struct{ Name, Expression string }
-				Template  struct {
+				Variables   []struct{ Name, Expression string }
+				Validations []struct{ Expression, Message string }
+				Template    struct {
 					Spec struct {
 						Containers []struct {
 							Env []struct{ Name, Value string }
@@ -111,6 +119,11 @@ func renderChartPolicy(t *testing.T, helm string, values []string) chartPolicy {
 		case doc.Kind == "ValidatingAdmissionPolicy":
 			for _, v := range doc.Spec.Variables {
 				exprs[v.Name] = v.Expression
+			}
+			if strings.HasSuffix(doc.Metadata.Name, "-task-pods") {
+				for _, v := range doc.Spec.Validations {
+					p.TaskPodValidations = append(p.TaskPodValidations, v.Expression)
+				}
 			}
 		case doc.Kind == "Deployment" && doc.Metadata.Name == "rel-artex-runner":
 			for _, e := range doc.Spec.Template.Spec.Containers[0].Env {
@@ -139,7 +152,7 @@ func checkChartPolicy(t *testing.T, helm, serviceHost string, values []string) {
 		}
 	}
 	for k, v := range pol.runnerEnv {
-		if strings.HasPrefix(k, "ARTEX_KUBE_") {
+		if strings.HasPrefix(k, "ARTEX_KUBE_") || k == EnvPerNodeTaskLimit {
 			t.Setenv(k, v)
 		}
 	}
@@ -253,13 +266,13 @@ func checkChartPolicy(t *testing.T, helm, serviceHost string, values []string) {
 		}
 	}
 
-	// Both task pods carry the runner's soft hostname spread constraint — the
+	// Both task pods carry the runner's hard hostname spread constraint — the
 	// one shape the policy admits — so a fleet's tasks distribute over nodes.
 	// (maxSkew is float64: the fake API stores pods as decoded JSON.)
 	wantSpread := []any{map[string]any{
 		"maxSkew":           float64(1),
 		"topologyKey":       "kubernetes.io/hostname",
-		"whenUnsatisfiable": "ScheduleAnyway",
+		"whenUnsatisfiable": "DoNotSchedule",
 		"labelSelector":     map[string]any{"matchLabels": map[string]any{"artex.managed_by": "artex-runner"}},
 	}}
 	for name, pod := range map[string]map[string]any{"worker": worker, "proxy": proxy} {
@@ -267,6 +280,36 @@ func checkChartPolicy(t *testing.T, helm, serviceHost string, values []string) {
 		if !reflect.DeepEqual(got, wantSpread) {
 			t.Errorf("%s topologySpreadConstraints %v, the policy admits %v", name, got, wantSpread)
 		}
+	}
+
+	// Verify the rendered task-pods admission CEL requires DoNotSchedule (never
+	// ScheduleAnyway) with maxSkew=1, hostname topologyKey, no minDomains, and
+	// the exact managed_by selector.
+	allCEL := strings.Join(pol.TaskPodValidations, "\n")
+	wantSpreadCEL := "c.maxSkew == 1 && c.topologyKey == 'kubernetes.io/hostname' && c.whenUnsatisfiable == 'DoNotSchedule' && !has(c.minDomains) && !has(c.nodeAffinityPolicy) && !has(c.nodeTaintsPolicy) && !has(c.matchLabelKeys) && has(c.labelSelector) && !has(c.labelSelector.matchExpressions) && has(c.labelSelector.matchLabels) && c.labelSelector.matchLabels == {'artex.managed_by': 'artex-runner'}"
+	if !strings.Contains(allCEL, wantSpreadCEL) {
+		t.Errorf("task-pods admission CEL missing hard DoNotSchedule spread shape:\n%s", allCEL)
+	}
+	if strings.Contains(allCEL, "ScheduleAnyway") {
+		t.Errorf("task-pods admission CEL still references ScheduleAnyway:\n%s", allCEL)
+	}
+
+	// Verify ARTEX_PER_NODE_TASK_LIMIT is wired into the runner Deployment and,
+	// in non-pinned (ReadWriteMany) mode, the admission CEL permits only the
+	// worker pod's single-term kubernetes.io/hostname NotIn exclusion shape.
+	if _, ok := pol.runnerEnv[EnvPerNodeTaskLimit]; !ok {
+		t.Errorf("runner Deployment missing %s env", EnvPerNodeTaskLimit)
+	}
+	if slices.Contains(values, `persistence.sandbox.accessMode="ReadWriteMany"`) {
+		wantAffinityCEL := "!has(object.spec.affinity) || (variables.isWorker && !has(object.spec.affinity.podAffinity) && !has(object.spec.affinity.podAntiAffinity) && has(object.spec.affinity.nodeAffinity) && !has(object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution) && has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution) && size(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms) == 1 && object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms.all(t, !has(t.matchFields) && has(t.matchExpressions) && size(t.matchExpressions) == 1 && t.matchExpressions.all(e, e.key == 'kubernetes.io/hostname' && e.operator == 'NotIn' && has(e.values) && size(e.values) > 0 && e.values.all(v, v.matches('^[a-zA-Z0-9.-]+$')))))"
+		if !slices.Contains(pol.TaskPodValidations, wantAffinityCEL) {
+			t.Errorf("task-pods admission CEL missing exact per-node cap nodeAffinity shape:\n%s", allCEL)
+		}
+		if cfg.PerNodeTaskLimit != 2 {
+			t.Errorf("PerNodeTaskLimit = %d, want 2", cfg.PerNodeTaskLimit)
+		}
+	} else if cfg.PerNodeTaskLimit != 0 {
+		t.Errorf("default PerNodeTaskLimit = %d, want 0", cfg.PerNodeTaskLimit)
 	}
 
 	// ARTEX_NEVER_CIDRS: the policy's list, masked as its CEL does.

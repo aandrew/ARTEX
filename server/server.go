@@ -63,6 +63,9 @@ type Server struct {
 	sandboxMode   string
 	sandboxClient SandboxClient // result of the startup isolation self-test (isolation.go); zero when not run
 
+	fleetMu sync.RWMutex
+	fleet   FleetState
+
 	chatBridges *chatBridgeRunner // inbound chat bridges (issue #5); nil without PostgreSQL
 
 	// browser is the shared Chromium the operator can watch and take over
@@ -376,6 +379,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.restoreTaskRuntimes()
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
+	if s.sandboxClient != nil {
+		go s.watchFleet()
+	}
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
 	return s
 }

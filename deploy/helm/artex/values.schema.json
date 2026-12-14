@@ -98,6 +98,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "perNodeTaskLimit": { "type": "integer", "minimum": 0 },
         "resources": { "$ref": "#/definitions/resources" },
         "nodeSelector": { "type": "object" },
         "tolerations": { "type": "array" }

@@ -86,6 +86,11 @@ panel:
   affinity: {}
 
 runner:
+  # Per-node worker cap (0 = disabled). When > 0 on a multi-host ReadWriteMany
+  # fleet, the runner excludes nodes already running at least this many worker
+  # pods via a kubernetes.io/hostname NotIn affinity (omitted if every
+  # schedulable node is over the cap).
+  perNodeTaskLimit: 0
   resources:
     requests:
       cpu: 50m

@@ -85,6 +85,12 @@ type KubeConfig struct {
 	// must share a node.
 	PinNode string
 
+	// PerNodeTaskLimit caps live worker pods per schedulable node (0 = disabled).
+	// When > 0 and PinNode is unset, worker pods carry a kubernetes.io/hostname
+	// NotIn nodeAffinity excluding nodes at or above the cap unless every
+	// schedulable node is over the cap (omitted to avoid deadlocking placement).
+	PerNodeTaskLimit int
+
 	// Worker resources; defaults mirror DockerBackend (2 CPU, 2Gi).
 	WorkerCPULimit    string
 	WorkerMemoryLimit string
@@ -265,6 +271,9 @@ func NewKubernetesBackend(cfg KubeConfig) (*KubernetesBackend, error) {
 	if cfg.PodReadyTimeout <= 0 {
 		cfg.PodReadyTimeout = kubeDefaultTimeout
 	}
+	if cfg.PerNodeTaskLimit < 0 {
+		return nil, fmt.Errorf("kubernetes backend: per-node task limit %d must be >= 0", cfg.PerNodeTaskLimit)
+	}
 
 	client, err := newKubeClient(cfg.APIServer, cfg.TokenPath, cfg.CAPath, cfg.Namespace, cfg.allowPlainHTTP)
 	if err != nil {
@@ -300,6 +309,7 @@ func (b *KubernetesBackend) Namespace() string { return b.cfg.Namespace }
 //	ARTEX_KUBE_PIN_NODE             node name task pods must run on (ReadWriteOnce data volume)
 //	ARTEX_KUBE_WORKER_CPU_LIMIT     default "2"
 //	ARTEX_KUBE_WORKER_MEMORY_LIMIT  default "2Gi"
+//	ARTEX_PER_NODE_TASK_LIMIT       max live worker pods per node (default 0 = disabled)
 func KubeConfigFromEnv() (KubeConfig, error) {
 	get := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
 	cfg := KubeConfig{
@@ -342,6 +352,13 @@ func KubeConfigFromEnv() (KubeConfig, error) {
 			return KubeConfig{}, fmt.Errorf("ARTEX_KUBE_POD_READY_TIMEOUT: %q is not a positive duration", v)
 		}
 		cfg.PodReadyTimeout = d
+	}
+	if v := get(EnvPerNodeTaskLimit); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return KubeConfig{}, fmt.Errorf("%s: %q is not a non-negative integer", EnvPerNodeTaskLimit, v)
+		}
+		cfg.PerNodeTaskLimit = n
 	}
 	switch cfg.ImagePullPolicy {
 	case "", "Always", "IfNotPresent", "Never":
@@ -548,14 +565,16 @@ func (b *KubernetesBackend) basePodSpec() map[string]any {
 			},
 		}}
 	}
-	// Soft hostname spread: a fleet's task pods distribute across nodes, which
-	// is what gives each task the egress IP of its own node. ScheduleAnyway —
-	// not DoNotSchedule — so a single-node deployment still schedules.
+	// Hard hostname spread: a fleet's task pods distribute across nodes, which
+	// is what gives each task the egress IP of its own node. Deliberately DO NOT
+	// set minDomains — with a single eligible node (single-host fleet)
+	// minDomains>=2 makes kube count skew against phantom vacant domains, which
+	// marks every worker after the first Pending.
 	// The task-pods admission policy permits exactly this shape.
 	spec["topologySpreadConstraints"] = []any{map[string]any{
 		"maxSkew":           1,
 		"topologyKey":       "kubernetes.io/hostname",
-		"whenUnsatisfiable": "ScheduleAnyway",
+		"whenUnsatisfiable": "DoNotSchedule",
 		"labelSelector":     map[string]any{"matchLabels": map[string]any{LabelManagedBy: ManagedByRunner}},
 	}}
 	return spec
@@ -634,6 +653,75 @@ func (b *KubernetesBackend) Nodes(ctx context.Context) ([]NodeInfo, error) {
 	return list.infos(), nil
 }
 
+func hasBlockingTaint(taints []string) bool {
+	for _, t := range taints {
+		if strings.HasSuffix(t, ":NoSchedule") || strings.HasSuffix(t, ":NoExecute") {
+			return true
+		}
+	}
+	return false
+}
+
+// overCapNodes returns the sorted hostnames of schedulable nodes currently
+// hosting at least PerNodeTaskLimit live (Running/Pending) worker pods.
+// Returns nil when the cap is disabled, PinNode is set, no node is at or above
+// the cap, or EVERY schedulable node is over the cap (omitting the affinity
+// prevents placement deadlock: the panel's global task_concurrency_limit is
+// the real gate).
+func (b *KubernetesBackend) overCapNodes(ctx context.Context) ([]string, error) {
+	if b.cfg.PerNodeTaskLimit <= 0 || b.cfg.PinNode != "" {
+		return nil, nil
+	}
+	nodes, err := b.Nodes(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Printf("[runner] per-node cap: list nodes failed (omitting exclusion): %v", err)
+		return nil, nil
+	}
+	var schedulable []string
+	for _, n := range nodes {
+		if n.Name != "" && n.Ready && !n.Unschedulable && !hasBlockingTaint(n.Taints) {
+			schedulable = append(schedulable, n.Name)
+		}
+	}
+	if len(schedulable) == 0 {
+		return nil, nil
+	}
+	var pods struct {
+		Items []kubePod `json:"items"`
+	}
+	sel := url.QueryEscape(LabelManagedBy + "=" + ManagedByRunner + "," + LabelComponent + "=" + ComponentWorker)
+	if err := b.do(ctx, http.MethodGet, b.nsPath("pods")+"?labelSelector="+sel, nil, &pods); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Printf("[runner] per-node cap: list worker pods failed (omitting exclusion): %v", err)
+		return nil, nil
+	}
+	counts := map[string]int{}
+	for _, p := range pods.Items {
+		if p.Metadata.Deletion != nil || p.Spec.NodeName == "" {
+			continue
+		}
+		if p.Status.Phase == "Running" || p.Status.Phase == "Pending" {
+			counts[p.Spec.NodeName]++
+		}
+	}
+	var blocked []string
+	for _, name := range schedulable {
+		if counts[name] >= b.cfg.PerNodeTaskLimit {
+			blocked = append(blocked, name)
+		}
+	}
+	if len(blocked) == 0 || len(blocked) >= len(schedulable) {
+		return nil, nil
+	}
+	sort.Strings(blocked)
+	return blocked, nil
+}
+
 func (b *KubernetesBackend) neverList() string { return joinPrefixes(b.never) }
 
 func (b *KubernetesBackend) proxyPodObj(name string, kt *kubeTask, scopeDomains, scopeCIDRs []string) map[string]any {
@@ -702,13 +790,22 @@ func workerBaseEnv(proxyIP string) [][2]string {
 	}
 }
 
-func (b *KubernetesBackend) workerPodObj(name string, kt *kubeTask) map[string]any {
+func (b *KubernetesBackend) workerPodObj(name string, kt *kubeTask, excludeNodes []string) map[string]any {
 	_, ctrSec := b.podSecurity()
 	env := []any{}
 	for _, kv := range workerBaseEnv(kt.proxyIP) {
 		env = append(env, map[string]any{"name": kv[0], "value": kv[1]})
 	}
 	spec := b.basePodSpec()
+	if len(excludeNodes) > 0 && b.cfg.PinNode == "" {
+		spec["affinity"] = map[string]any{"nodeAffinity": map[string]any{
+			"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{
+				"nodeSelectorTerms": []any{map[string]any{"matchExpressions": []any{map[string]any{
+					"key": "kubernetes.io/hostname", "operator": "NotIn", "values": excludeNodes,
+				}}}},
+			},
+		}}
+	}
 	// The worker never talks to cluster DNS (its NetworkPolicy only reaches the
 	// proxy ClusterIP); a resolver pointing nowhere keeps lookups from leaking.
 	spec["dnsPolicy"] = "None"
@@ -1206,8 +1303,12 @@ func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh stri
 		kt.proxyPod, kt.proxyUID = n, created.Metadata.UID
 	}
 	if !keepWorker {
+		excludeNodes, err := b.overCapNodes(ctx)
+		if err != nil {
+			return err
+		}
 		n := kubePodName("artex-w-", kt.hash, kt.workerPod)
-		if err := b.create(ctx, "pods", b.workerPodObj(n, kt), &created); err != nil {
+		if err := b.create(ctx, "pods", b.workerPodObj(n, kt, excludeNodes), &created); err != nil {
 			return fmt.Errorf("create worker pod: %w", err)
 		}
 		kt.workerPod, kt.workerUID = n, created.Metadata.UID

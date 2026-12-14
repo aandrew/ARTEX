@@ -43,6 +43,7 @@ type Planner struct {
 	webSearch         WebSearchOpts                          // web_search tool backend selection (off by default)
 	workDir           string                                 // shared work dir (surfaced in prompt as artifact-output target)
 	injectConstraints func() bool                            // resolver: inject task operation constraints into system prompt? (nil = yes)
+	fleetFactsFn      func() string                          // resolver: runtime fleet summary appended to system prompt (nil/empty = off)
 	nonStreamingFn    func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn      func() bool                            // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn       func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
@@ -116,6 +117,17 @@ func (p *Planner) SetWebSearch(o WebSearchOpts) { p.webSearch = o }
 // constraints get injected into the planner system prompt. Read per round so the
 // settings toggle takes effect without rebuilding the agent. nil = inject (default).
 func (p *Planner) SetConstraintInject(fn func() bool) { p.injectConstraints = fn }
+
+// SetFleetFacts wires a resolver returning a compact runtime-fleet summary to
+// append to the planner system prompt. Read per round; nil or empty disables it.
+func (p *Planner) SetFleetFacts(fn func() string) { p.fleetFactsFn = fn }
+
+func (p *Planner) fleetFacts() string {
+	if p.fleetFactsFn == nil {
+		return ""
+	}
+	return strings.TrimSpace(p.fleetFactsFn())
+}
 
 // SetLessonsBlock sets the raw RSI evidence block. Empty disables it. Plan()
 // frames it as data. The server renders it from outcome records; it is never
@@ -654,6 +666,9 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	system, boundary := deferredSystem(sysBody, def)
 	if lessons := frameLessonsBlock(p.lessonsBlock); lessons != "" {
 		system = append(system, strings.TrimPrefix(lessons, "\n\n"))
+	}
+	if fleet := p.fleetFacts(); fleet != "" {
+		system = append(system, fleet)
 	}
 	// The planner has no wall-clock budget of its own; when a deadline exists, clamp
 	// MaxDuration to the remainder so a running planning round enters wrap-up when the

@@ -42,8 +42,9 @@ type fakeKubeAPI struct {
 	podLinger    int            // GETs a deleted pod stays visible (terminating)
 	terminating  map[string]int // pod name -> remaining GETs
 	failDelete   map[string]bool
-	subprotocols []string // exec subprotocols the server offers
-	preFrames    [][]byte // raw exec frames sent before stdout
+	subprotocols []string         // exec subprotocols the server offers
+	preFrames    [][]byte         // raw exec frames sent before stdout
+	nodes        []map[string]any // cluster-scoped /api/v1/nodes items
 }
 
 func newFakeKubeAPI(t *testing.T) (*fakeKubeAPI, *httptest.Server) {
@@ -69,6 +70,16 @@ var fakeKubePathRE = regexp.MustCompile(`^/(?:api/v1|apis/networking\.k8s\.io/v1
 func (f *fakeKubeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+f.token {
 		http.Error(w, `{"reason":"Unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes" {
+		f.mu.Lock()
+		items := append([]map[string]any(nil), f.nodes...)
+		f.mu.Unlock()
+		if items == nil {
+			items = []map[string]any{}
+		}
+		writeJSON(w, map[string]any{"items": items})
 		return
 	}
 	m := fakeKubePathRE.FindStringSubmatch(r.URL.Path)
