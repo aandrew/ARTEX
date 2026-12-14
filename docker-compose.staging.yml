@@ -47,9 +47,14 @@ services:
     # 2026-12-14 + bluescope-ext-perimeter engagement skill baked in
     # (repo: skills/bluescope-ext-perimeter/SKILL.md, parse-tested; overlay:
     # artex-worker-recon-deploy/Dockerfile.artex-bs-skill). 38 packs in /app/skills.
+    # 2026-12-14 + FPC deploy: binary 0.7.1+main-e737a8b5 = fork's validated
+    # feature/force-password-change stack cherry-picked onto this branch (auth cleanup,
+    # read-only widening, roles fix, skill packs, FPC, dashboard UX), fpc-e2e 25/25.
+    # Migration 0031 (users.must_change_password) applies on boot. Overlay:
+    # artex-worker-recon-deploy/Dockerfile.artex-fpc. 38 packs in /app/skills.
     # Rollback: restore the previous line and
     # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex`.
-    image: artex-main-roles:0.7.1-d13a888a-ext1
+    image: artex-main-roles:0.7.1-e737a8b5-ext2
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
