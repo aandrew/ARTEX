@@ -80,6 +80,7 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  SandboxNode,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -1665,4 +1666,9 @@ export const api = {
   // ledger, exact per call, covering per-agent bindings / pooling / interrupted spend).
   tokensByModel: (task: string) =>
     get<{ models: ModelTokenStat[] }>(`/llm/records/by-model?task=${encodeURIComponent(task)}`),
+
+  // Hosts the sandbox backend can run task work on: the Hosts screen. Read-only
+  // for every role; 503 when no runner is configured, 501 when the backend
+  // cannot list hosts.
+  sandboxNodes: () => get<{ nodes: SandboxNode[] }>(`/sandbox/nodes`),
 };

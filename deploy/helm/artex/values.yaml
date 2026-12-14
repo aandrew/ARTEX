@@ -8,7 +8,8 @@
 # task pods run there, and the admission policies are what keep the runner
 # away from the other pods. Installing needs the right to create cluster-scoped
 # ValidatingAdmissionPolicies and their bindings (and to get RuntimeClasses
-# when sandbox.runtimeClassName is set); the runner gets no cluster-wide rights.
+# when sandbox.runtimeClassName is set); the runner's only cluster-scoped
+# right is a read-only nodes list for the Hosts screen.
 # Task pods are not capped yet: set a ResourceQuota on the namespace if needed.
 # Limits against a compromised runner: it can use a new task pod before the
 # CNI enforces its policies, which the honest runner waits for (k3s's built-in

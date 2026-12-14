@@ -48,6 +48,7 @@ func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, err
 	}
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/mcp", rs.withAuth(rs.handleMCP))
 	rs.mux.HandleFunc("GET /v1/health", rs.withAuth(rs.handleHealth))
+	rs.mux.HandleFunc("GET /v1/nodes", rs.withAuth(rs.handleNodes))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/exec", rs.withAuth(rs.handleExec))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/kill", rs.withAuth(rs.handleKill))
 	rs.mux.HandleFunc("DELETE /v1/tasks/{id}", rs.withAuth(rs.handleDelete))
@@ -90,6 +91,26 @@ func (rs *RunnerServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRunnerJSON(w, http.StatusOK, resp)
+}
+
+// handleNodes lists the hosts the backend can run tasks on: the panel's
+// Hosts screen. Optional capability — a backend without NodesLister answers
+// 501 so the panel can say the deployment does not expose hosts.
+func (rs *RunnerServer) handleNodes(w http.ResponseWriter, r *http.Request) {
+	lister, ok := rs.backend.(NodesLister)
+	if !ok || lister == nil {
+		writeRunnerErr(w, http.StatusNotImplemented, "this backend does not list hosts")
+		return
+	}
+	nodes, err := lister.Nodes(r.Context())
+	if err != nil {
+		writeRunnerErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if nodes == nil {
+		nodes = []NodeInfo{}
+	}
+	writeRunnerJSON(w, http.StatusOK, NodesResponse{Nodes: nodes})
 }
 
 func (rs *RunnerServer) handleExec(w http.ResponseWriter, r *http.Request) {

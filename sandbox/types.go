@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -112,6 +113,31 @@ type HealthResponse struct {
 	Docker  bool   `json:"docker"`
 	Workers int    `json:"workers"`
 	Version string `json:"version"`
+}
+
+// NodeInfo is one host the backend can run task work on: for the Kubernetes
+// backend a cluster node, for the Docker backend the runner's own host. The
+// panel surfaces the list as the Hosts screen.
+type NodeInfo struct {
+	Name          string   `json:"name"`
+	Ready         bool     `json:"ready"`
+	Version       string   `json:"version,omitempty"` // kubelet version (Kubernetes)
+	InternalIP    string   `json:"internal_ip,omitempty"`
+	Taints        []string `json:"taints,omitempty"`
+	Unschedulable bool     `json:"unschedulable,omitempty"`
+}
+
+// NodesResponse is the response body for GET /v1/nodes.
+type NodesResponse struct {
+	Nodes []NodeInfo `json:"nodes"`
+}
+
+// NodesLister is the optional Backend capability behind GET /v1/nodes: the
+// hosts the runner can place task pods/containers on. Backends that do not
+// implement it answer 501, so the panel can say the deployment does not
+// expose hosts instead of showing an empty fleet.
+type NodesLister interface {
+	Nodes(ctx context.Context) ([]NodeInfo, error)
 }
 
 // PanelConfig holds panel-side sandbox configuration parsed from env.

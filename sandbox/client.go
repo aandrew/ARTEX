@@ -35,6 +35,16 @@ func NewClient(baseURL, token string) *Client {
 	}
 }
 
+// Nodes lists the hosts the backend can run tasks on (GET /v1/nodes): the
+// panel's Hosts screen.
+func (c *Client) Nodes(ctx context.Context) ([]NodeInfo, error) {
+	var out NodesResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/nodes", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Nodes, nil
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	if c == nil || c.baseURL == "" {
 		return fmt.Errorf("%w: runner URL is empty", ErrRunnerUnavailable)

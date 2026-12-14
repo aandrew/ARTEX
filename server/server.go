@@ -1029,6 +1029,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/llm/records/by-model", perm.ReadOnly, s.pgTokenByModel) // aggregate this task's token usage by model
 	s.handle(mux, "GET /api/llm/records/{id}", perm.Admin, s.pgGetLLMRecord)
 	s.handle(mux, "GET /api/settings", perm.ReadOnly, s.getSettings)
+	s.handle(mux, "GET /api/sandbox/nodes", perm.ReadOnly, s.sandboxNodes) // Hosts screen: the fleet's nodes, same body for every role
 	s.handle(mux, "PUT /api/settings", perm.Admin, s.putSettings)
 	s.handle(mux, "GET /api/settings/noise", perm.ReadOnly, s.noiseStatus) // current noise profile + per-host counters (no reset)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of

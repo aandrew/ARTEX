@@ -14,7 +14,10 @@ from disposable per-task **worker** containers (`artex-worker:local`).
    `/var/run/docker.sock`, set automatically for rootless Podman), and it is always
    mounted at `/var/run/docker.sock` inside the runner so that path is the only one
    the runner ever dials. Requires `Authorization: Bearer $ARTEX_RUNNER_TOKEN`
-   on every endpoint including `GET /v1/health`. Creates and tracks one worker +
+   on every endpoint including `GET /v1/health`. `GET /v1/nodes` lists the hosts
+   the backend can run task work on (cluster nodes, or the runner's own host in
+   Docker mode) — the panel's Hosts screen; in Kubernetes the chart grants the
+   runner a read-only nodes ClusterRole for it. Creates and tracks one worker +
    one egress proxy per task by Docker label (`artex.task=<id>`).
 3. **`artex-worker-<id>` (`artex-worker:local`)**: Runs as `10001:10001`,
    `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`,

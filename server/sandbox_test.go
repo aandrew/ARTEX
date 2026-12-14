@@ -23,12 +23,20 @@ type stubSandboxClient struct {
 	mu       sync.Mutex
 	health   sandbox.HealthResponse
 	healthEr error
+	nodes    []sandbox.NodeInfo
+	nodesEr  error
 	execResp sandbox.ExecResponse
 	execErr  error
 	execFn   func(context.Context, string, sandbox.ExecRequest) (sandbox.ExecResponse, error)
 	execs    []sandbox.ExecRequest
 	kills    []string
 	deletes  []string
+}
+
+func (c *stubSandboxClient) Nodes(context.Context) ([]sandbox.NodeInfo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nodes, c.nodesEr
 }
 
 func (c *stubSandboxClient) Health(context.Context) (sandbox.HealthResponse, error) {

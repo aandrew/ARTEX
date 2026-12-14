@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,9 +19,29 @@ import (
 // SandboxClient is the subset of *sandbox.Client used by the panel server & engine.
 type SandboxClient interface {
 	Health(ctx context.Context) (sandbox.HealthResponse, error)
+	Nodes(ctx context.Context) ([]sandbox.NodeInfo, error)
 	Exec(ctx context.Context, taskID string, req sandbox.ExecRequest) (sandbox.ExecResponse, error)
 	Kill(ctx context.Context, taskID string) (sandbox.KillResponse, error)
 	Delete(ctx context.Context, taskID string) (sandbox.DeleteResponse, error)
+}
+
+// sandboxNodes lists the hosts the configured backend can run task work on:
+// the Hosts screen. A read: it never touches task objects, only the
+// backend's host inventory.
+func (s *Server) sandboxNodes(w http.ResponseWriter, r *http.Request) {
+	if s.sandboxClient == nil {
+		writeErr(w, http.StatusServiceUnavailable, "sandbox runner is not configured")
+		return
+	}
+	nodes, err := s.sandboxClient.Nodes(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "runner: "+err.Error())
+		return
+	}
+	if nodes == nil {
+		nodes = []sandbox.NodeInfo{}
+	}
+	writeJSON(w, http.StatusOK, sandbox.NodesResponse{Nodes: nodes})
 }
 
 // pauseTaskForSandboxFailure shares the task-control transition so runtime, UI

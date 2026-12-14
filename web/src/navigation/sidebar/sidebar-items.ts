@@ -17,6 +17,7 @@ import {
   Radio,
   ScrollText,
   Send,
+  Server,
   Settings2,
   ShieldAlert,
   Sparkles,
@@ -135,6 +136,7 @@ export const sidebarItems: NavGroup[] = [
     label: t("Administration"),
     items: [
       { id: "users", title: t("Users"), url: "/system/users", icon: Users, adminOnly: true },
+      { id: "hosts", title: t("Hosts"), url: "/system/hosts", icon: Server },
       { id: "notify", title: t("Notifications"), url: "/system/notify", icon: BellRing },
       { id: "chat-bridge", title: t("Chat bot"), url: "/system/chat-bridge", icon: Send, adminOnly: true },
       { id: "logs", title: t("Logs"), url: "/system/logs", icon: ScrollText, adminOnly: true },

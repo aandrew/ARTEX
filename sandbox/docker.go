@@ -166,6 +166,16 @@ func (b *DockerBackend) WorkerCount() int {
 	return len(b.tasks)
 }
 
+// Nodes reports the runner's own host — the single machine this backend runs
+// task containers on — so the Hosts screen stays honest in Docker mode.
+func (b *DockerBackend) Nodes(ctx context.Context) ([]NodeInfo, error) {
+	name, err := os.Hostname()
+	if err != nil {
+		name = ""
+	}
+	return []NodeInfo{{Name: name, Ready: b.Ping(ctx) == nil}}, nil
+}
+
 // Recover discovers existing runner-created containers by label on startup.
 // It strictly filters by artex.managed_by=artex-runner so it never adopts foreign containers.
 func (b *DockerBackend) Recover(ctx context.Context) (int, error) {

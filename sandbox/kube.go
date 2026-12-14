@@ -561,6 +561,79 @@ func (b *KubernetesBackend) basePodSpec() map[string]any {
 	return spec
 }
 
+// kubeNodeList is the cluster-scoped /api/v1/nodes response.
+type kubeNodeList struct {
+	Items []kubeNode `json:"items"`
+}
+
+type kubeNode struct {
+	Metadata kubeObjectMeta `json:"metadata"`
+	Spec     struct {
+		Unschedulable bool `json:"unschedulable"`
+		Taints        []struct {
+			Key    string `json:"key"`
+			Value  string `json:"value"`
+			Effect string `json:"effect"`
+		} `json:"taints"`
+	} `json:"spec"`
+	Status struct {
+		NodeInfo struct {
+			KubeletVersion string `json:"kubeletVersion"`
+		} `json:"nodeInfo"`
+		Addresses []struct {
+			Type    string `json:"type"`
+			Address string `json:"address"`
+		} `json:"addresses"`
+		Conditions []struct {
+			Type   string `json:"type"`
+			Status string `json:"status"`
+		} `json:"conditions"`
+	} `json:"status"`
+}
+
+// infos projects the API's node objects onto the runner's node inventory.
+func (l kubeNodeList) infos() []NodeInfo {
+	out := make([]NodeInfo, 0, len(l.Items))
+	for _, n := range l.Items {
+		info := NodeInfo{
+			Name:          n.Metadata.Name,
+			Version:       n.Status.NodeInfo.KubeletVersion,
+			Unschedulable: n.Spec.Unschedulable,
+		}
+		for _, a := range n.Status.Addresses {
+			if a.Type == "InternalIP" && info.InternalIP == "" {
+				info.InternalIP = a.Address
+			}
+		}
+		for _, c := range n.Status.Conditions {
+			if c.Type == "Ready" {
+				info.Ready = c.Status == "True"
+			}
+		}
+		for _, t := range n.Spec.Taints {
+			s := t.Key
+			if t.Value != "" {
+				s += "=" + t.Value
+			}
+			info.Taints = append(info.Taints, s+":"+t.Effect)
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// Nodes lists the cluster's nodes — the hosts task pods can land on — for the
+// panel's Hosts screen. The chart grants the runner a read-only nodes
+// ClusterRole; without that RBAC the API refuses and the panel shows the
+// error instead of an empty fleet.
+func (b *KubernetesBackend) Nodes(ctx context.Context) ([]NodeInfo, error) {
+	var list kubeNodeList
+	if err := b.do(ctx, "GET", "/api/v1/nodes", nil, &list); err != nil {
+		return nil, err
+	}
+	return list.infos(), nil
+}
+
 func (b *KubernetesBackend) neverList() string { return joinPrefixes(b.never) }
 
 func (b *KubernetesBackend) proxyPodObj(name string, kt *kubeTask, scopeDomains, scopeCIDRs []string) map[string]any {

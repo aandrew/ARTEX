@@ -62,6 +62,36 @@ subjects:
     name: {{ $full }}-runner
     namespace: {{ .Release.Namespace }}
 ---
+# The runner's only cluster-scoped right: a read-only view of the cluster's
+# nodes for GET /v1/nodes (the panel's Hosts screen). Nodes are cluster-scoped,
+# so a namespaced Role cannot express it; the verbs are get/list only and the
+# admission policies are unaffected.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}-runner-nodes
+  labels:
+    {{- include "artex.labels" (list . "runner") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $full }}-runner-nodes
+  labels:
+    {{- include "artex.labels" (list . "runner") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $full }}-runner-nodes
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}-runner
+    namespace: {{ .Release.Namespace }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

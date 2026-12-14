@@ -1997,6 +1997,17 @@ export interface InterceptPendingSummary {
 
 export type UserRole = "admin" | "readonly";
 
+// One host the sandbox backend can run task work on (GET /api/sandbox/nodes):
+// a Kubernetes cluster node, or the runner's own host in Docker mode.
+export interface SandboxNode {
+  name: string;
+  ready: boolean;
+  version?: string;
+  internal_ip?: string;
+  taints?: string[];
+  unschedulable?: boolean;
+}
+
 export interface AuthMe {
   id: number;
   username: string;
