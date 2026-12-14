@@ -54,7 +54,7 @@ services:
     # artex-worker-recon-deploy/Dockerfile.artex-fpc. 38 packs in /app/skills.
     # Rollback: restore the previous line and
     # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex`.
-    image: artex-main-roles:0.7.1-e737a8b5-ext2
+    image: artex-main-roles:0.7.1-9abdcee2-ext3
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -125,7 +125,7 @@ services:
     # remaining 28 HIGH are upstream lag (openssl, zlib, …) with no fix available.
     # Rollback: restore the previous line and
     # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex-runner`.
-    image: artex-runner-cve:0.7.1-20261214
+    image: artex-runner-main:0.7.1-9abdcee2
     networks:
       - runner-net
     volumes:
