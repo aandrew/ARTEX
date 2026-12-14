@@ -134,13 +134,13 @@ services:
       - ./data/egress-audit:/app/data/egress-audit
     environment:
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      # 2026-12-14: explicit, matching the hand-deployed runner container — a moving
-      # default here would silently revert the recon worker on the next compose up.
-      # recon worker = Dockerfile.worker-recon (nuclei+templates, httpx, ffuf, katana,
-      # nmap proxy shim, wordlists, python libs). DNS: the per-task egress proxy needs
-      # a resolver it can reach (host resolv.conf is Tailscale-managed, unreachable
-      # from container networks) — without this, hostname targets fail silently.
-      ARTEX_WORKER_IMAGE: artex-worker-recon:0.7.1-recon1
+      # recon worker = Dockerfile.worker-recon (nuclei v3.11.1 + templates v10.5.4
+      # @e7a2f7f0, httpx, ffuf, katana, nmap proxy shim, wordlists, python libs,
+      # CISA KEV baked at /opt/kev + kev-check attribution tool). DNS: the per-task
+      # egress proxy needs a resolver it can reach (host resolv.conf is
+      # Tailscale-managed, unreachable from container networks) — without this,
+      # hostname targets fail silently.
+      ARTEX_WORKER_IMAGE: artex-worker-recon:0.7.1-recon2
       ARTEX_TASK_DNS: "1.1.1.1,8.8.8.8"
       ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}}
       ARTEX_WORKSPACE_ROOT: /app/data/tasks

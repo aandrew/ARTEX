@@ -68,6 +68,27 @@ template updates — templates are baked at `/opt/nuclei-templates`).
 - Rates: ≤5 req/s per host, 2 hosts parallel, no full-port sweeps. Use curl for single probes;
   a Python collector needs `requests`+PySocks (stdlib cannot do SOCKS5).
 
+## KEV attribution (mechanism 1 — pure inference, no contact)
+
+After fingerprinting a host (httpx tech-detect, nuclei tech templates, TLS cert), cross-reference
+the detected product against the baked CISA KEV catalog BEFORE writing the finding:
+
+```
+kev-check --stats                 # catalog title/entries/dateRelease — state it in the report
+kev-check --product "big-ip"      # every KEV entry matching a detected product
+kev-check --vendor "f5"           # vendor-level sweep
+kev-check --cve CVE-XXXX-YYYY     # is this specific CVE exploited-in-the-wild?
+kev-check --since 2026-12-01     # what was added recently (fast-moving context)
+```
+
+Report per match: product detected → version confidence → CVE → KEV date-added → patch-by date →
+internal verification step. Label version confidence explicitly: external fingerprinting is often
+product-level, not build-level. `api.osv.dev` (scope-granted, non-target data source) resolves the
+affected-version range when the detected version is precise enough to ask — request bodies with a
+known version beat guessing. This is attribution, never a scan verdict: the finding is "in the
+affected range of an actively-exploited CVE, version confidence Y" — and attempting the
+vulnerability is out of scope by the brief.
+
 ## OT/ICS hard rules (non-negotiable)
 
 Never actively probe industrial equipment or plant-adjacent addresses — no scans, no protocol
