@@ -52,10 +52,10 @@ services:
     # read-only widening, roles fix, skill packs, FPC, dashboard UX), fpc-e2e 25/25.
     # Migration 0031 (users.must_change_password) applies on boot. Overlay:
     # artex-worker-recon-deploy/Dockerfile.artex-main-roles (binary + skills refresh).
-    # Skills in /app/skills mirror the checkout's skills/ exactly (36 packs, ext4).
+    # Skills in /app/skills mirror the checkout's skills/ exactly (38 packs, ext5).
     # Rollback: restore the previous line and
     # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex`.
-    image: artex-main-roles:0.7.1-9abdcee2-ext4
+    image: artex-main-roles:0.7.1-32cabc1c-ext5
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -126,7 +126,7 @@ services:
     # remaining 28 HIGH are upstream lag (openssl, zlib, …) with no fix available.
     # Rollback: restore the previous line and
     # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex-runner`.
-    image: artex-runner-main:0.7.1-9abdcee2
+    image: artex-runner-main:0.7.1-32cabc1c
     networks:
       - runner-net
     volumes:
