@@ -370,7 +370,16 @@ func dig(v any, path ...any) any {
 func envOf(container any) map[string]string {
 	out := map[string]string{}
 	for _, e := range dig(container, "env").([]any) {
-		out[e.(map[string]any)["name"].(string)] = e.(map[string]any)["value"].(string)
+		m := e.(map[string]any)
+		// Entries with valueFrom (the proxy's ARTEX_NODE_NAME) carry no value;
+		// record the fieldRef so the map still shows the entry.
+		if v, ok := m["value"].(string); ok {
+			out[m["name"].(string)] = v
+		} else if vf, ok := m["valueFrom"].(map[string]any); ok {
+			if fr, ok := vf["fieldRef"].(map[string]any); ok {
+				out[m["name"].(string)] = "fieldRef:" + fr["fieldPath"].(string)
+			}
+		}
 	}
 	return out
 }

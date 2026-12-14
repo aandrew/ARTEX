@@ -240,6 +240,35 @@ func checkChartPolicy(t *testing.T, helm, serviceHost string, values []string) {
 		t.Errorf("proxy env %v, the policy admits %v", names, pol.ProxyEnv)
 	}
 
+	// The proxy's node identity: the one permitted valueFrom, exactly this shape,
+	// so the audit can be attributed to a node and its egress IP.
+	if i := slices.Index(names, "ARTEX_NODE_NAME"); i < 0 {
+		t.Errorf("proxy env %v misses ARTEX_NODE_NAME", names)
+	} else {
+		want := map[string]any{"name": "ARTEX_NODE_NAME", "valueFrom": map[string]any{
+			"fieldRef": map[string]any{"apiVersion": "v1", "fieldPath": "spec.nodeName"},
+		}}
+		if got := dig(proxy, "spec", "containers", 0, "env").([]any)[i]; !reflect.DeepEqual(got, want) {
+			t.Errorf("ARTEX_NODE_NAME entry %v, want %v", got, want)
+		}
+	}
+
+	// Both task pods carry the runner's soft hostname spread constraint — the
+	// one shape the policy admits — so a fleet's tasks distribute over nodes.
+	// (maxSkew is float64: the fake API stores pods as decoded JSON.)
+	wantSpread := []any{map[string]any{
+		"maxSkew":           float64(1),
+		"topologyKey":       "kubernetes.io/hostname",
+		"whenUnsatisfiable": "ScheduleAnyway",
+		"labelSelector":     map[string]any{"matchLabels": map[string]any{"artex.managed_by": "artex-runner"}},
+	}}
+	for name, pod := range map[string]map[string]any{"worker": worker, "proxy": proxy} {
+		got, _ := dig(pod, "spec", "topologySpreadConstraints").([]any)
+		if !reflect.DeepEqual(got, wantSpread) {
+			t.Errorf("%s topologySpreadConstraints %v, the policy admits %v", name, got, wantSpread)
+		}
+	}
+
 	// ARTEX_NEVER_CIDRS: the policy's list, masked as its CEL does.
 	var never []string
 	for _, c := range pol.NeverCIDRs {

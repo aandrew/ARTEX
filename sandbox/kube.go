@@ -548,6 +548,16 @@ func (b *KubernetesBackend) basePodSpec() map[string]any {
 			},
 		}}
 	}
+	// Soft hostname spread: a fleet's task pods distribute across nodes, which
+	// is what gives each task the egress IP of its own node. ScheduleAnyway —
+	// not DoNotSchedule — so a single-node deployment still schedules.
+	// The task-pods admission policy permits exactly this shape.
+	spec["topologySpreadConstraints"] = []any{map[string]any{
+		"maxSkew":           1,
+		"topologyKey":       "kubernetes.io/hostname",
+		"whenUnsatisfiable": "ScheduleAnyway",
+		"labelSelector":     map[string]any{"matchLabels": map[string]any{LabelManagedBy: ManagedByRunner}},
+	}}
 	return spec
 }
 
@@ -570,6 +580,12 @@ func (b *KubernetesBackend) proxyPodObj(name string, kt *kubeTask, scopeDomains,
 			map[string]any{"name": "ARTEX_SOCKS_PORT", "value": strconv.Itoa(DefaultSocksPort)},
 			map[string]any{"name": "ARTEX_EGRESS_LOG_PATH", "value": "/audit/egress.jsonl"},
 			map[string]any{"name": "ARTEX_NEVER_CIDRS", "value": b.neverList()},
+			// The node the proxy pod landed on, stamped into every audit entry
+			// so a connection is attributable to an egress IP. The only env
+			// valueFrom the task-pods admission policy permits.
+			map[string]any{"name": "ARTEX_NODE_NAME", "valueFrom": map[string]any{
+				"fieldRef": map[string]any{"apiVersion": "v1", "fieldPath": "spec.nodeName"},
+			}},
 		},
 		"ports": []any{
 			map[string]any{"name": "http-proxy", "containerPort": DefaultProxyPort, "protocol": "TCP"},

@@ -36,7 +36,9 @@ from disposable per-task **worker** containers (`artex-worker:local`).
    the list as `ARTEX_NEVER_CIDRS`. The host's other addresses (LAN, public)
    stay reachable when a scope covers them.
    `ARTEX_TASK_DNS` can pin the proxy's resolver; the worker never resolves
-   names. Logs one JSON line per connection to `/app/data/egress-audit/<id>/egress.jsonl` and stdout.
+   names. Logs one JSON line per connection to `/app/data/egress-audit/<id>/egress.jsonl` and stdout;
+   in Kubernetes mode each line also carries the node the proxy pod ran on (`node`), so a connection
+   is attributable to that node's egress IP.
 
 ## Running with the sandbox
 

@@ -181,6 +181,42 @@ func TestRunnerHTTPAuthAndEndpoints(t *testing.T) {
 	}
 }
 
+// The optional node stamp: SetNode fills every entry, an explicit entry wins,
+// and without a node the JSON keeps its old shape (the key is omitted).
+func TestEgressLoggerNodeStamp(t *testing.T) {
+	var stdout bytes.Buffer
+	logger := NewEgressLogger("task-9", "", &stdout)
+	logger.SetNode("artex-2")
+
+	logger.Log(EgressLogEntry{Host: "example.org", Port: 443, Decision: "allow"})
+	var e EgressLogEntry
+	if err := json.Unmarshal(stdout.Bytes(), &e); err != nil {
+		t.Fatalf("entry: %v", err)
+	}
+	if e.Node != "artex-2" || e.TaskID != "task-9" {
+		t.Fatalf("stamped entry = %+v", e)
+	}
+
+	// An entry that already carries a node wins over the logger default.
+	stdout.Reset()
+	logger.Log(EgressLogEntry{Node: "explicit-node"})
+	if err := json.Unmarshal(stdout.Bytes(), &e); err != nil {
+		t.Fatalf("explicit entry: %v", err)
+	}
+	if e.Node != "explicit-node" {
+		t.Fatalf("explicit node = %q", e.Node)
+	}
+
+	// No node set: the key stays absent, so records from a node-less
+	// deployment (Docker backend, old records) are unchanged.
+	stdout.Reset()
+	bare := NewEgressLogger("task-10", "", &stdout)
+	bare.Log(EgressLogEntry{Host: "example.org"})
+	if strings.Contains(stdout.String(), "node") {
+		t.Fatalf("empty node must be omitted, got %s", stdout.String())
+	}
+}
+
 func TestEgressPolicyAndProxyAllowDenyAndDNSPinning(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "egress.jsonl")
 	var stdoutBuf bytes.Buffer

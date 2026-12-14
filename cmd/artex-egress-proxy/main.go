@@ -36,6 +36,12 @@ func main() {
 
 	logger := sandbox.NewEgressLogger(taskID, logPath, os.Stdout)
 	defer logger.Close()
+	// ARTEX_NODE_NAME is set by the Kubernetes backend (fieldRef
+	// spec.nodeName); stamping it ties every audit line to the node that
+	// dialled, hence to the egress IP the target saw.
+	if node := strings.TrimSpace(os.Getenv("ARTEX_NODE_NAME")); node != "" {
+		logger.SetNode(node)
+	}
 
 	policy, err := sandbox.NewEgressPolicy(taskID, domains, cidrs, logger)
 	if err != nil {

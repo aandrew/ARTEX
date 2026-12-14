@@ -63,6 +63,11 @@ type EgressLogEntry struct {
 	Protocol   string `json:"protocol"`
 	Decision   string `json:"decision"`
 	Bytes      int64  `json:"bytes"`
+	// Node names the machine the proxy pod ran on, so every connection is
+	// attributable to an egress IP. Set by the Kubernetes backend via
+	// ARTEX_NODE_NAME (fieldRef spec.nodeName); empty on the Docker backend
+	// and in old records — omitempty keeps those byte-identical.
+	Node string `json:"node,omitempty"`
 }
 
 // EgressLogger writes JSONL connection records to stdout and optionally a per-task file.
@@ -71,6 +76,7 @@ type EgressLogger struct {
 	stdout io.Writer
 	file   *os.File
 	taskID string
+	node   string
 }
 
 // NewEgressLogger creates a logger writing to stdout (or w) and optionally logPath.
@@ -101,6 +107,17 @@ func (l *EgressLogger) Close() {
 	}
 }
 
+// SetNode records the node name stamped on every entry (empty keeps entries
+// unchanged). Call before the first Log.
+func (l *EgressLogger) SetNode(node string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.node = node
+}
+
 // Log emits one JSONL line to both stdout and the per-task egress.jsonl file.
 func (l *EgressLogger) Log(e EgressLogEntry) {
 	if l == nil {
@@ -108,6 +125,11 @@ func (l *EgressLogger) Log(e EgressLogEntry) {
 	}
 	if e.TaskID == "" {
 		e.TaskID = l.taskID
+	}
+	if e.Node == "" {
+		l.mu.Lock()
+		e.Node = l.node
+		l.mu.Unlock()
 	}
 	if e.TS == "" {
 		e.TS = time.Now().UTC().Format(time.RFC3339Nano)
