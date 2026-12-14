@@ -1,0 +1,172 @@
+# ARTEX from the published GHCR image, with the same PostgreSQL service as
+# docker-compose.yml. Use this file to run and update without a git checkout:
+#
+#   docker compose -f docker-compose.ghcr.yml pull
+#   docker compose -f docker-compose.ghcr.yml up -d
+#
+# The image is published from the next tagged release: v0.7.0 predates the
+# GHCR publish step, so the pull above fails with "denied" until then. Use
+# `docker compose up -d --build` with docker-compose.yml in the meantime.
+#
+# Set POSTGRES_PASSWORD in .env. The images default to 0.7.1: an upgrade is an
+# explicit ARTEX_IMAGE_TAG edit, not an implicit `pull` of a moving tag (set
+# ARTEX_IMAGE_TAG=latest to opt back into floating images). The image carries the
+# built-in /app/skills; this file does not mount a host skills/ directory. To use
+# custom skills, copy them into a host directory and add
+# `- ./skills:/app/skills` to the artex volumes.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-artex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-artex}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-artex} -d ${POSTGRES_DB:-artex}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  artex:
+    # CVE overlay (2026-12-14): see the note in ~/workspace/artex/docker-compose.yml.
+    # The upstream 0.7.1 image ships libfreerdp2-2 / libwinpr2-2 2.11.7+dfsg1-6~deb12u1
+    # (23 CRITICAL each) and linux-libc-dev 6.1.192-3 (1 CRITICAL, 180 HIGH); the
+    # overlay upgrades only those packages (24 CRITICAL + 216 HIGH cleared, none added).
+    # ARTEX_IMAGE_TAG in .env no longer applies to this service — the tag below is
+    # explicit and local, per this file's own "no implicit pull of a moving tag" rule.
+    # Rollback: restore the previous line and
+    # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex`.
+    # 2026-12-14 roles cutover: binary built from THIS repo at HEAD (d13a888a —
+    # feat(auth): accounts with admin/readonly roles on top of the IAM foundation,
+    # migrations 0029/0030) on top of the proven roles runtime base (37-skill pack
+    # + CVE overlay; base revision 6479ed70 is an ancestor of HEAD, so the layers
+    # are compatible). Built via artex-worker-recon-deploy/Dockerfile.artex-main-roles.
+    # 2026-12-14 + bluescope-ext-perimeter engagement skill baked in
+    # (repo: skills/bluescope-ext-perimeter/SKILL.md, parse-tested; overlay:
+    # artex-worker-recon-deploy/Dockerfile.artex-bs-skill). 38 packs in /app/skills.
+    # Rollback: restore the previous line and
+    # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex`.
+    image: artex-main-roles:0.7.1-d13a888a-ext1
+    # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
+    # or file capability may raise them back to root.
+    security_opt:
+      - "no-new-privileges:true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      artex-runner:
+        condition: service_healthy
+    networks:
+      - default
+      - runner-net
+    environment:
+      # Parts, not a pasted URL. PostgresDSN percent-encodes the password, so a
+      # value with / ? % @ : or a space still connects.
+      ARTEX_PG_HOST: postgres
+      ARTEX_PG_PORT: "5432"
+      ARTEX_PG_USER: ${POSTGRES_USER:-artex}
+      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
+      ARTEX_PG_DBNAME: ${POSTGRES_DB:-artex}
+      ARTEX_PG_SSLMODE: disable
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ARTEX_LLM_PROVIDER: ${ARTEX_LLM_PROVIDER:-}
+      ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
+      ARTEX_LLM_BASE_URL: ${ARTEX_LLM_BASE_URL:-}
+      ARTEX_LLM_PROXY: ${ARTEX_LLM_PROXY:-}
+      # Exact host:port list the model-list fetch may reach on private addresses
+      # (e.g. host.docker.internal:11434 for Ollama).
+      ARTEX_LLM_PRIVATE_ENDPOINTS: ${ARTEX_LLM_PRIVATE_ENDPOINTS:-}
+      ARTEX_JWT_KEY_DIR: /app/keys
+      # Optional: key for secrets at rest; empty = keys/secret.key (generated at
+      # first start).
+      ARTEX_SECRET_KEY: ${ARTEX_SECRET_KEY:-}
+      ARTEX_TRUSTED_PROXIES: ${ARTEX_TRUSTED_PROXIES:-}
+      # Untrusted-output boundary: on by default (empty = on); set 0 to disable.
+      ARTEX_UNTRUSTED_BOUNDARY: ${ARTEX_UNTRUSTED_BOUNDARY:-}
+      ARTEX_UPDATE_CHECK: ${ARTEX_UPDATE_CHECK:-}
+      # Noise profile for target requests: off (default) | quiet | balanced | aggressive.
+      ARTEX_NOISE_PROFILE: ${ARTEX_NOISE_PROFILE:-}
+      ARTEX_TARGET_USER_AGENT: ${ARTEX_TARGET_USER_AGENT:-}
+      # Hierarchical run budgets: unset or 0 = unlimited. See README.
+      ARTEX_TASK_BUDGET_TOKENS: ${ARTEX_TASK_BUDGET_TOKENS:-}
+      ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
+      ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
+      ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
+      # Agent execution runs in disposable per-task worker containers. The
+      # sandbox images are published beside the panel image.
+      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-required}
+      ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
+    ports:
+      # Remapped for this host: 8787 is headroom and 8788 is another service.
+      - "127.0.0.1:8792:8787"
+      # Bridge-gateway publish for the vps-edge caddy container (host.docker.internal /
+      # 172.18.0.1 is how the edge reaches app containers; loopback-only would need socat).
+      # The recording proxy (8788/8793) stays loopback-only — never publish it.
+      - "172.18.0.1:8792:8787"
+      - "127.0.0.1:8793:8788"
+    volumes:
+      - ./data:/app/data
+      - ./keys:/app/keys
+    restart: unless-stopped
+
+  artex-runner:
+    # CVE overlay (2026-12-14): same pattern as the artex service above. Upgrades only
+    # bsdutils / libblkid1 / libc-bin / libc6 (2 HIGH cleared, none added) — the
+    # remaining 28 HIGH are upstream lag (openssl, zlib, …) with no fix available.
+    # Rollback: restore the previous line and
+    # `docker compose -p artex-main -f docker-compose.staging.yml up -d --no-deps artex-runner`.
+    image: artex-runner-cve:0.7.1-20261214
+    networks:
+      - runner-net
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data/tasks:/app/data/tasks
+      - ./data/egress-audit:/app/data/egress-audit
+    environment:
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
+      # 2026-12-14: explicit, matching the hand-deployed runner container — a moving
+      # default here would silently revert the recon worker on the next compose up.
+      # recon worker = Dockerfile.worker-recon (nuclei+templates, httpx, ffuf, katana,
+      # nmap proxy shim, wordlists, python libs). DNS: the per-task egress proxy needs
+      # a resolver it can reach (host resolv.conf is Tailscale-managed, unreachable
+      # from container networks) — without this, hostname targets fail silently.
+      ARTEX_WORKER_IMAGE: artex-worker-recon:0.7.1-recon1
+      ARTEX_TASK_DNS: "1.1.1.1,8.8.8.8"
+      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}}
+      ARTEX_WORKSPACE_ROOT: /app/data/tasks
+      ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}
+      ARTEX_AUDIT_ROOT: /app/data/egress-audit
+      ARTEX_HOST_AUDIT_ROOT: ${ARTEX_HOST_AUDIT_ROOT:-./data/egress-audit}
+      ARTEX_TASK_NET_PREFIX: ${ARTEX_TASK_NET_PREFIX:-artex-task-}
+      ARTEX_EGRESS_NET: ${ARTEX_EGRESS_NET:-egress-net}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $$ARTEX_RUNNER_TOKEN\" http://127.0.0.1:8789/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Images the runner instantiates per task. They are pulled with
+  # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`.
+  artex-worker:
+    image: ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}
+    profiles: ["build-only"]
+
+  artex-egress-proxy:
+    image: ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}
+    profiles: ["build-only"]
+
+networks:
+  runner-net:
+    internal: true
+  egress-net:
+    name: ${ARTEX_EGRESS_NET:-egress-net}
+    driver: bridge
+
+volumes:
+  pgdata:

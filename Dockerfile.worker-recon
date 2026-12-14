@@ -1,0 +1,158 @@
+# ARTEX per-task worker image WITH the perimeter-recon toolset.
+#
+# Derived from Dockerfile.worker. Every property that makes the sandbox a sandbox is
+# kept identical: the same digest-pinned Debian base, uid/gid 10001, and an
+# /usr/local/bin/artex-exec-wrap that the runner starts with `--init`.
+#
+# WHY THIS FILE EXISTS
+# The task worker has no default route: its only way out is the task egress proxy,
+# which applies the task scope, the never-list and the audit log. So a tool that is
+# useful here must (a) speak HTTP/SOCKS through env proxies, and (b) need no raw
+# packets and no local DNS. The four tools added below are exactly the four formats
+# ARTEX already ingests via `ingest_scan_output` (nmap-xml, nuclei-jsonl,
+# httpx-jsonl, ffuf-json) — adding tools the platform cannot parse would produce
+# evidence the report cannot use.
+#
+# Versions and SHA256 sums are copied verbatim from the panel Dockerfile, which
+# fetches and verifies the same assets in the same way. Do not hand-edit a sum:
+# bump the version, then take the digest from the release page.
+#
+# Deliberately NOT added (with the reason, so nobody "fixes" it later):
+#   subfinder / dnsx   - the worker has no resolver; DNS enumeration cannot work here
+#   masscan            - raw packets; the worker cannot send them
+#   dalfox / sqlmap    - intrusive web testing; out of scope for a perimeter pass
+#   whatweb / nikto    - no proxy support; they would report nothing but timeouts
+#   hydra / medusa     - credential attacks; not authorized by default
+#   openssl s_client   - present, but it opens a raw socket and so has no route
+
+# ------------------------------------------------- per-task exec wrapper + nmap shim ---
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS wrap-build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
+COPY cmd/artex-nmap/ ./cmd/artex-nmap/
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-exec-wrap ./cmd/artex-exec-wrap \
+ && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-nmap ./cmd/artex-nmap
+
+# --------------------------------------------------------- recon tools (pinned) ---
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
+ARG TARGETARCH
+ARG NUCLEI_VERSION=v3.11.1
+ARG NUCLEI_SHA256_AMD64=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+ARG NUCLEI_SHA256_ARM64=8044e3d9768ba0a744b2872c1a87e813006f013da97ca9f50f7661a4203bec07
+ARG HTTPX_VERSION=v1.12.0
+ARG HTTPX_SHA256_AMD64=9d8439e8b6c9aa7d1e2314817a392e00d5178da3af5652f7475f88868f418f76
+ARG HTTPX_SHA256_ARM64=fd7b123c1dfbc3d69f19f524e4eebcd6ec06b9a6cbd56813c76f11645197331e
+ARG KATANA_VERSION=v1.8.0
+ARG KATANA_SHA256_AMD64=cb027ae99d0757061b70c07a15c7a80f62c5a535ab52c4a329f80c4b0a7309d2
+ARG KATANA_SHA256_ARM64=80e269210727a855511ffac8dfb01297b2344742acec71a35e8ba4a67a90f0f2
+ARG FFUF_VERSION=v2.3.0
+ARG FFUF_SHA256_AMD64=b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb
+ARG FFUF_SHA256_ARM64=e2d712615d53da797ee929006e41f2df5a7960a5353133db9c150ddaa22ae4e8
+ARG NUCLEI_TEMPLATES_VERSION=v10.5.1
+ARG NUCLEI_TEMPLATES_COMMIT=79fb682760ab3d5b0e22afbb44709353cbebf023
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl git unzip; \
+    rm -rf /var/lib/apt/lists/*; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) PD_ARCH=amd64; FFUF_ARCH=amd64; \
+             NUCLEI_SUM="$NUCLEI_SHA256_AMD64"; HTTPX_SUM="$HTTPX_SHA256_AMD64"; \
+             KATANA_SUM="$KATANA_SHA256_AMD64"; FFUF_SUM="$FFUF_SHA256_AMD64" ;; \
+      arm64) PD_ARCH=arm64; FFUF_ARCH=arm64; \
+             NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
+             KATANA_SUM="$KATANA_SHA256_ARM64"; FFUF_SUM="$FFUF_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out; \
+    fetch() { base="$1"; asset="$2"; want="$3"; name="$4"; \
+      rm -rf /tmp/t; mkdir -p /tmp/t/x; \
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$base/$asset" -o "/tmp/t/$asset"; \
+      if [ -z "$want" ]; then echo "no pinned digest for $asset" >&2; exit 1; fi; \
+      got="$(sha256sum "/tmp/t/$asset" | cut -d' ' -f1)"; \
+      if [ "$want" != "$got" ]; then echo "checksum mismatch for $asset: want $want got $got" >&2; exit 1; fi; \
+      case "$asset" in *.zip) unzip -q "/tmp/t/$asset" -d /tmp/t/x ;; *) tar -xzf "/tmp/t/$asset" -C /tmp/t/x ;; esac; \
+      find /tmp/t/x -type f -name "$name" -exec install -m 0755 {} /out/ \; ; \
+      [ -x "/out/$name" ] || { echo "$name not found in $asset" >&2; exit 1; }; \
+      rm -rf /tmp/t; }; \
+    gh="https://github.com"; \
+    fetch "$gh/projectdiscovery/nuclei/releases/download/$NUCLEI_VERSION" \
+      "nuclei_${NUCLEI_VERSION#v}_linux_${PD_ARCH}.zip" "$NUCLEI_SUM" nuclei; \
+    fetch "$gh/projectdiscovery/httpx/releases/download/$HTTPX_VERSION" \
+      "httpx_${HTTPX_VERSION#v}_linux_${PD_ARCH}.zip" "$HTTPX_SUM" httpx; \
+    fetch "$gh/projectdiscovery/katana/releases/download/$KATANA_VERSION" \
+      "katana_${KATANA_VERSION#v}_linux_${PD_ARCH}.zip" "$KATANA_SUM" katana; \
+    fetch "$gh/ffuf/ffuf/releases/download/$FFUF_VERSION" \
+      "ffuf_${FFUF_VERSION#v}_linux_${FFUF_ARCH}.tar.gz" "$FFUF_SUM" ffuf
+# nuclei ships no templates in the binary and cannot clone them behind the egress
+# policy (github.com is not an in-scope target), so bake the set at a fixed path and
+# point nuclei at it with NUCLEI_TEMPLATES_DIR. Tag and commit are both pinned and
+# asserted: a moved tag fails the build instead of silently changing the set.
+RUN set -eux; \
+    git clone --quiet --depth 1 --branch "$NUCLEI_TEMPLATES_VERSION" \
+      https://github.com/projectdiscovery/nuclei-templates /opt/nuclei-templates; \
+    commit="$(git -C /opt/nuclei-templates rev-parse HEAD)"; \
+    if [ "$commit" != "$NUCLEI_TEMPLATES_COMMIT" ]; then echo "nuclei-templates commit mismatch: want $NUCLEI_TEMPLATES_COMMIT got $commit" >&2; exit 1; fi; \
+    rm -rf /opt/nuclei-templates/.git; \
+    count="$(find /opt/nuclei-templates -name '*.yaml' | wc -l)"; \
+    echo "baked nuclei templates: $count"; \
+    test "$count" -gt 10000
+
+# --------------------------------------------------------------------- runtime ---
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+COPY --from=tools /out/nuclei /out/httpx /out/katana /out/ffuf /usr/local/bin/
+COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
+      nmap openssh-client perl python3 procps unzip \
+      python3-requests python3-socks python3-bs4 python3-yaml; \
+    rm -rf /var/lib/apt/lists/*; \
+    groupadd -g 10001 exec; \
+    useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
+    mkdir -p /workspace /home/exec; \
+    chown -R 10001:10001 /workspace /home/exec; \
+    find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+
+# artex-runner sets PYTHONPYCACHEPREFIX to this directory so Python never reads a
+# __pycache__ shipped inside /workspace. Prebuilding the system modules here keeps
+# imports from recompiling the stdlib on every run.
+RUN python3 -X pycache_prefix=/usr/local/lib/artex-pycache -m compileall -q -j0 \
+      "$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')" /usr/lib/python3/dist-packages
+
+COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
+RUN chmod 0755 /usr/local/bin/artex-exec-wrap
+
+# nmap on the worker PATH is the task-proxy TCP connect scan (cmd/artex-nmap):
+# /usr/local/bin comes before /usr/bin, and the stock /usr/bin/nmap has no route.
+COPY --from=wrap-build /out/artex-nmap /usr/local/bin/nmap
+RUN chmod 0755 /usr/local/bin/nmap
+
+# Bundled ffuf wordlists: the agent runs in this image, not in the panel.
+COPY wordlists/ /opt/wordlists/
+RUN chmod -R a+rX /opt/wordlists
+
+# Build-time assertions: a silently missing tool is worse than a failed build.
+RUN set -eux; \
+    for t in nuclei httpx katana ffuf nmap dig curl jq python3 nc git perl bash artex-exec-wrap; do \
+      command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }; \
+    done; \
+    [ -x /usr/local/bin/nmap ] || { echo "nmap shim missing: stock /usr/bin/nmap has no route" >&2; exit 1; }; \
+    /usr/local/bin/nmap -h 2>&1 | grep -q 'Supported: -sT' || { echo "nmap shim is not the proxy-aware scan" >&2; exit 1; }; \
+    test "$(find /opt/nuclei-templates -name '*.yaml' | wc -l)" -gt 10000; \
+    test -s /opt/wordlists/common.txt; \
+    python3 -c 'import requests, socks, bs4, yaml' ; \
+    nuclei -version >/dev/null; httpx -version >/dev/null; ffuf -V >/dev/null
+
+USER 10001:10001
+WORKDIR /workspace
+ENV HOME=/home/exec \
+    LANG=C.UTF-8 \
+    TERM=xterm \
+    WORDLISTS_DIR=/opt/wordlists \
+    FFUF_WORDLISTS_DIR=/opt/wordlists \
+    NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates
+CMD ["sleep", "infinity"]
