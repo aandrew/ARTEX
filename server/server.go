@@ -66,6 +66,11 @@ type Server struct {
 	fleetMu sync.RWMutex
 	fleet   FleetState
 
+	rotMu       sync.RWMutex
+	rotations   map[string]*taskRotationState
+	rotCooldown time.Duration
+	rotNow      func() time.Time
+
 	chatBridges *chatBridgeRunner // inbound chat bridges (issue #5); nil without PostgreSQL
 
 	// browser is the shared Chromium the operator can watch and take over
@@ -241,6 +246,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	s.engine.SetKillSwitchConfig(dataDir, s.execPriv)
 	s.engine.SetSandbox(s.sandboxClient, s.sandboxMode, dataDir)
+	s.engine.SetNoProgressHook(s.RecordWorkerNoProgress)
 	if s.sandboxMode != "" {
 		agent.SetSandboxExecutor(&agent.SandboxExecutor{
 			Mode:          s.sandboxMode,
@@ -381,6 +387,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.startTaskArchiveWorker()
 	if s.sandboxClient != nil {
 		go s.watchFleet()
+		go s.watchRotations()
 	}
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
 	return s
@@ -426,6 +433,9 @@ func (s *Server) restoreTaskRuntimes() {
 		}
 	}
 }
+
+// Engine returns the server's task execution engine.
+func (s *Server) Engine() *Engine { return s.engine }
 
 // Wait blocks until task and conversation runs (including sandbox cleanup),
 // and the archive worker, have finished, or until ctx ends.

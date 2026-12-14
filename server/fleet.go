@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/sandbox"
 )
 
@@ -82,19 +84,58 @@ func (s *Server) watchFleet() {
 	}
 }
 
+// PollFleet triggers a synchronous refresh of the in-memory fleet snapshot.
+func (s *Server) PollFleet() { s.pollFleet() }
+
 // fleetFacts renders a compact runtime-fleet summary for planner and mainagent
 // system prompts. Single-host deployments (or no runner) return "" so their
 // prompts are unchanged. Hostnames and IPs are omitted — counts only.
 func (s *Server) fleetFacts() string {
+	return s.FleetFactsForTask("")
+}
+
+// FleetFactsForTask renders the runtime-fleet summary for planner and mainagent
+// system prompts, appending a concise rotation/block line when a target block
+// or rotation has occurred for taskID. Counts and short node names only — no IPs.
+func (s *Server) FleetFactsForTask(taskID string) string {
 	if s.sandboxClient == nil {
 		return ""
 	}
+	var lines []string
 	st := s.FleetSnapshot()
-	if len(st.Nodes) == 0 || st.Ready < 2 {
-		return ""
+	if len(st.Nodes) > 0 && st.Ready >= 2 {
+		lines = append(lines, fmt.Sprintf(
+			"Runtime fleet: %d of %d hosts ready. Task workers are placed and spread across hosts by the platform automatically; concurrent tasks will run on different hosts. Findings and egress traffic are attributed per host.",
+			st.Ready, len(st.Nodes),
+		))
 	}
-	return fmt.Sprintf(
-		"Runtime fleet: %d of %d hosts ready. Task workers are placed and spread across hosts by the platform automatically; concurrent tasks will run on different hosts. Findings and egress traffic are attributed per host.",
-		st.Ready, len(st.Nodes),
-	)
+	if taskID != "" {
+		rot := s.TaskRotation(taskID)
+		switch {
+		case rot.RotatedFrom != "" && rot.RotatedTo != "":
+			from := shortNodeName(rot.RotatedFrom)
+			to := shortNodeName(rot.RotatedTo)
+			if rot.TriggerKind == rotationTriggerNoProgress {
+				lines = append(lines, fmt.Sprintf(
+					"Sustained no-progress was observed on %s; this task's worker was rotated to %s.",
+					from, to,
+				))
+			} else {
+				lines = append(lines, fmt.Sprintf(
+					"A target rejection (%s) was reported from %s; this task's worker was rotated to %s.",
+					agent.EgressBlockedMarker, from, to,
+				))
+			}
+		case rot.DetectedBlocked:
+			if rot.TriggerKind == rotationTriggerNoProgress {
+				lines = append(lines, "Sustained no-progress was observed on the current host; no alternative host is available for rotation.")
+			} else {
+				lines = append(lines, fmt.Sprintf(
+					"A target rejection (%s) was reported from the current host; no alternative host is available for rotation.",
+					agent.EgressBlockedMarker,
+				))
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }

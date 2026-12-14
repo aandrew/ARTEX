@@ -20,17 +20,28 @@ import (
 )
 
 type stubSandboxClient struct {
-	mu       sync.Mutex
-	health   sandbox.HealthResponse
-	healthEr error
-	nodes    []sandbox.NodeInfo
-	nodesEr  error
-	execResp sandbox.ExecResponse
-	execErr  error
-	execFn   func(context.Context, string, sandbox.ExecRequest) (sandbox.ExecResponse, error)
-	execs    []sandbox.ExecRequest
-	kills    []string
-	deletes  []string
+	mu          sync.Mutex
+	health      sandbox.HealthResponse
+	healthEr    error
+	nodes       []sandbox.NodeInfo
+	nodesEr     error
+	execResp    sandbox.ExecResponse
+	execErr     error
+	execFn      func(context.Context, string, sandbox.ExecRequest) (sandbox.ExecResponse, error)
+	execs       []sandbox.ExecRequest
+	kills       []string
+	deletes     []string
+	placements  map[string]sandbox.TaskPlacement
+	placementEr error
+	rotateResp  sandbox.RotateResponse
+	rotateErr   error
+	rotateFn    func(context.Context, string, sandbox.RotateRequest) (sandbox.RotateResponse, error)
+	rotates     []stubRotateCall
+}
+
+type stubRotateCall struct {
+	TaskID string
+	Req    sandbox.RotateRequest
 }
 
 func (c *stubSandboxClient) Nodes(context.Context) ([]sandbox.NodeInfo, error) {
@@ -66,6 +77,30 @@ func (c *stubSandboxClient) Delete(_ context.Context, taskID string) (sandbox.De
 	defer c.mu.Unlock()
 	c.deletes = append(c.deletes, taskID)
 	return sandbox.DeleteResponse{Deleted: true}, nil
+}
+
+func (c *stubSandboxClient) Placement(_ context.Context, taskID string) (sandbox.TaskPlacement, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.placementEr != nil {
+		return sandbox.TaskPlacement{}, c.placementEr
+	}
+	if p, ok := c.placements[taskID]; ok {
+		return p, nil
+	}
+	return sandbox.TaskPlacement{}, sandbox.ErrNotFound
+}
+
+func (c *stubSandboxClient) Rotate(ctx context.Context, taskID string, req sandbox.RotateRequest) (sandbox.RotateResponse, error) {
+	c.mu.Lock()
+	c.rotates = append(c.rotates, stubRotateCall{TaskID: taskID, Req: req})
+	fn := c.rotateFn
+	resp, err := c.rotateResp, c.rotateErr
+	c.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, taskID, req)
+	}
+	return resp, err
 }
 
 func TestSandboxRequiredRoutesBashAndPausesWhenRunnerDown(t *testing.T) {

@@ -169,6 +169,10 @@ type Engine struct {
 	// readiness reports whether a global LLM provider is configured — the signal behind
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness func() bool
+	// onWorkerNoProgress is invoked when a worker hits repeated deterministic
+	// failures (ErrFailLoopDetected) or a constant-response sweep loop
+	// (ErrSweepLoopDetected), feeding the panel's rotation monitor.
+	onWorkerNoProgress func(taskID, reason string)
 }
 
 type taskRuntime struct {
@@ -196,6 +200,18 @@ func (e *Engine) SetSandbox(client SandboxClient, mode, dataDir string) {
 	e.sandboxClient = client
 	e.sandboxMode = mode
 	e.sandboxDataDir = dataDir
+}
+
+// SetNoProgressHook wires a callback invoked when a worker hits repeated
+// deterministic tool failures or constant-response sweep loops.
+func (e *Engine) SetNoProgressHook(fn func(taskID, reason string)) {
+	e.onWorkerNoProgress = fn
+}
+
+func (e *Engine) notifyWorkerNoProgress(taskID, reason string) {
+	if e != nil && e.onWorkerNoProgress != nil {
+		e.onWorkerNoProgress(taskID, reason)
+	}
 }
 
 func (e *Engine) killSandboxTask(taskID string) {
@@ -1572,6 +1588,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	if errors.Is(err, agent.ErrSweepLoopDetected) || errors.Is(workCause, agent.ErrSweepLoopDetected) {
 		workCancel(agent.AbortOperatorHandoff)
 		e.emitSweepLoopOperatorHandoff(t, name, intent.ID)
+		e.notifyWorkerNoProgress(t.ID, "worker sweep loop detected (repeated constant target responses)")
 		if perr := t.Store.SettleIntentClaim(intent.ID, token, "paused"); perr != nil {
 			log.Printf("[worker %s] task %s intent #%d failed to pause after sweep loop: %v", name, t.ID, intent.ID, perr)
 		}
@@ -1605,6 +1622,11 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			return true
 		}
 		e.emitFailLoopOperatorHandoff(t, name, intent.ID, ferr)
+		reason := "repeated worker tool failures"
+		if ferr != nil && ferr.Tool != "" {
+			reason = fmt.Sprintf("repeated %s tool failures (%dx)", ferr.Tool, ferr.Count)
+		}
+		e.notifyWorkerNoProgress(t.ID, reason)
 		e.touch(t.ID)
 		return true
 	}

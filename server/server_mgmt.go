@@ -279,6 +279,7 @@ func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[sandbox] delete task %s container resources: %v", id, derr)
 		}
 	}
+	s.ClearTaskRotation(id)
 	result, err := s.m.DeleteTask(id, opts)
 	if err != nil {
 		var committed *taskDeleteCommittedError

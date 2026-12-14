@@ -103,14 +103,16 @@ type KubeConfig struct {
 // kubeTask is never modified once stored in KubernetesBackend.tasks: updates
 // store a new copy under mu, so readers holding a pointer never race.
 type kubeTask struct {
-	taskID    string
-	hash      string
-	scopeHash string
-	workerPod string // pod names are unique per generation (kubePodName)
-	workerUID string
-	proxyPod  string
-	proxyUID  string
-	proxyIP   string // ClusterIP of the per-task proxy Service
+	taskID       string
+	hash         string
+	scopeHash    string
+	scopeDomains []string
+	scopeCIDRs   []string
+	workerPod    string // pod names are unique per generation (kubePodName)
+	workerUID    string
+	proxyPod     string
+	proxyUID     string
+	proxyIP      string // ClusterIP of the per-task proxy Service
 	// verified is set once this process has applied the task's policies and
 	// probed its network; adopted tasks (Recover) are re-checked on first use.
 	verified bool
@@ -130,6 +132,9 @@ type KubernetesBackend struct {
 	cfg   KubeConfig
 	mu    sync.Mutex
 	tasks map[string]*kubeTask
+	// excluded holds per-task node hostnames to avoid on worker placement
+	// (populated by Rotate, cleared on Delete). Never applied globally.
+	excluded map[string][]string
 	// locks serialises ensureTask, Kill and Delete per task so they never race to
 	// delete and recreate each other's pods. Entries are reference counted and
 	// removed when unused.
@@ -283,6 +288,7 @@ func NewKubernetesBackend(cfg KubeConfig) (*KubernetesBackend, error) {
 		kubeClient: client,
 		cfg:        cfg,
 		tasks:      map[string]*kubeTask{},
+		excluded:   map[string][]string{},
 		locks:      map[string]*kubeTaskLock{},
 		never:      never,
 	}, nil
@@ -669,16 +675,34 @@ func hasBlockingTaint(taints []string) bool {
 // prevents placement deadlock: the panel's global task_concurrency_limit is
 // the real gate).
 func (b *KubernetesBackend) overCapNodes(ctx context.Context) ([]string, error) {
-	if b.cfg.PerNodeTaskLimit <= 0 || b.cfg.PinNode != "" {
-		return nil, nil
+	return b.workerExcludeNodes(ctx, "")
+}
+
+func (b *KubernetesBackend) taskExcludedNodes(taskID string) []string {
+	if taskID == "" {
+		return nil
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.excluded[taskID])
+}
+
+func (b *KubernetesBackend) setTaskExcludedNodes(taskID string, nodes []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(nodes) == 0 {
+		delete(b.excluded, taskID)
+	} else {
+		b.excluded[taskID] = slices.Clone(nodes)
+	}
+}
+
+// schedulableNodeNames returns the sorted names of Ready, uncordoned nodes
+// without blocking NoSchedule/NoExecute taints.
+func (b *KubernetesBackend) schedulableNodeNames(ctx context.Context) ([]string, error) {
 	nodes, err := b.Nodes(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		log.Printf("[runner] per-node cap: list nodes failed (omitting exclusion): %v", err)
-		return nil, nil
+		return nil, err
 	}
 	var schedulable []string
 	for _, n := range nodes {
@@ -686,40 +710,161 @@ func (b *KubernetesBackend) overCapNodes(ctx context.Context) ([]string, error) 
 			schedulable = append(schedulable, n.Name)
 		}
 	}
+	sort.Strings(schedulable)
+	return schedulable, nil
+}
+
+// remainingSchedulable counts how many nodes in schedulable are not in excluded.
+func remainingSchedulable(schedulable, excluded []string) int {
 	if len(schedulable) == 0 {
+		return 0
+	}
+	excl := make(map[string]struct{}, len(excluded))
+	for _, n := range excluded {
+		excl[n] = struct{}{}
+	}
+	rem := 0
+	for _, n := range schedulable {
+		if _, blocked := excl[n]; !blocked {
+			rem++
+		}
+	}
+	return rem
+}
+
+func mergeSortedUnique(a, b []string) []string {
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, s := range a {
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	for _, s := range b {
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// workerExcludeNodes computes the single-term kubernetes.io/hostname NotIn
+// exclusion list for a task's worker pod by combining per-task rotation
+// exclusions with the per-node capacity cap. Never returns a list that excludes
+// every schedulable node (rotation exclusion takes precedence over the soft cap
+// if their union would exclude all nodes; if even rotation exclusions cover all
+// schedulable nodes, returns nil to avoid deadlocking placement).
+func (b *KubernetesBackend) workerExcludeNodes(ctx context.Context, taskID string) ([]string, error) {
+	if b.cfg.PinNode != "" {
 		return nil, nil
 	}
-	var pods struct {
-		Items []kubePod `json:"items"`
+	taskExcl := b.taskExcludedNodes(taskID)
+	capOn := b.cfg.PerNodeTaskLimit > 0
+	if len(taskExcl) == 0 && !capOn {
+		return nil, nil
 	}
-	sel := url.QueryEscape(LabelManagedBy + "=" + ManagedByRunner + "," + LabelComponent + "=" + ComponentWorker)
-	if err := b.do(ctx, http.MethodGet, b.nsPath("pods")+"?labelSelector="+sel, nil, &pods); err != nil {
+	schedulable, err := b.schedulableNodeNames(ctx)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		log.Printf("[runner] per-node cap: list worker pods failed (omitting exclusion): %v", err)
+		log.Printf("[runner] worker exclusion: list nodes failed (omitting exclusion): %v", err)
 		return nil, nil
 	}
-	counts := map[string]int{}
+	if len(schedulable) == 0 {
+		return nil, nil
+	}
+	var overCap []string
+	if capOn {
+		var pods struct {
+			Items []kubePod `json:"items"`
+		}
+		sel := url.QueryEscape(LabelManagedBy + "=" + ManagedByRunner + "," + LabelComponent + "=" + ComponentWorker)
+		if err := b.do(ctx, http.MethodGet, b.nsPath("pods")+"?labelSelector="+sel, nil, &pods); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			log.Printf("[runner] per-node cap: list worker pods failed (omitting cap exclusion): %v", err)
+		} else {
+			counts := map[string]int{}
+			for _, p := range pods.Items {
+				if p.Metadata.Deletion != nil || p.Spec.NodeName == "" {
+					continue
+				}
+				if p.Status.Phase == "Running" || p.Status.Phase == "Pending" {
+					counts[p.Spec.NodeName]++
+				}
+			}
+			for _, name := range schedulable {
+				if counts[name] >= b.cfg.PerNodeTaskLimit {
+					overCap = append(overCap, name)
+				}
+			}
+		}
+	}
+	combined := mergeSortedUnique(taskExcl, overCap)
+	if len(combined) > 0 && remainingSchedulable(schedulable, combined) > 0 {
+		return combined, nil
+	}
+	// If combining taskExcl + overCap excluded every schedulable node, prefer the
+	// explicit per-task rotation exclusion alone if at least one node remains.
+	if len(taskExcl) > 0 && remainingSchedulable(schedulable, taskExcl) > 0 {
+		sort.Strings(taskExcl)
+		return taskExcl, nil
+	}
+	return nil, nil
+}
+
+// Placement reports which Kubernetes node the task's live worker pod is bound to
+// (spec.nodeName). Returns ErrNotFound when the task has no live worker pod.
+func (b *KubernetesBackend) Placement(ctx context.Context, taskID string) (TaskPlacement, error) {
+	if err := kubeTaskID(taskID); err != nil {
+		return TaskPlacement{}, err
+	}
+	if kt := b.getTask(taskID); kt != nil && kt.workerPod != "" {
+		p, err := b.getPod(ctx, kt.workerPod)
+		if err == nil && p != nil && p.Metadata.Deletion == nil {
+			return TaskPlacement{
+				TaskID:   taskID,
+				NodeName: p.Spec.NodeName,
+				Backend:  BackendKubernetes,
+			}, nil
+		}
+		if err != nil && !isKubeStatus(err, http.StatusNotFound) {
+			return TaskPlacement{}, err
+		}
+	}
+	// Fallback to label lookup (e.g. after runner restart before first exec).
+	var pods struct {
+		Items []kubePod `json:"items"`
+	}
+	sel := "?labelSelector=" + url.QueryEscape(LabelManagedBy+"="+ManagedByRunner+","+LabelTaskHash+"="+kubeTaskHash(taskID)+","+LabelComponent+"="+ComponentWorker)
+	if err := b.do(ctx, http.MethodGet, b.nsPath("pods")+sel, nil, &pods); err != nil {
+		return TaskPlacement{}, err
+	}
 	for _, p := range pods.Items {
-		if p.Metadata.Deletion != nil || p.Spec.NodeName == "" {
+		if p.Metadata.Deletion != nil {
 			continue
 		}
-		if p.Status.Phase == "Running" || p.Status.Phase == "Pending" {
-			counts[p.Spec.NodeName]++
+		if p.Status.Phase == "Failed" || p.Status.Phase == "Succeeded" {
+			continue
 		}
+		return TaskPlacement{
+			TaskID:   taskID,
+			NodeName: p.Spec.NodeName,
+			Backend:  BackendKubernetes,
+		}, nil
 	}
-	var blocked []string
-	for _, name := range schedulable {
-		if counts[name] >= b.cfg.PerNodeTaskLimit {
-			blocked = append(blocked, name)
-		}
-	}
-	if len(blocked) == 0 || len(blocked) >= len(schedulable) {
-		return nil, nil
-	}
-	sort.Strings(blocked)
-	return blocked, nil
+	return TaskPlacement{}, fmt.Errorf("%w: task %s", ErrNotFound, taskID)
 }
 
 func (b *KubernetesBackend) neverList() string { return joinPrefixes(b.never) }
@@ -1236,6 +1381,8 @@ func (b *KubernetesBackend) ensureTask(ctx context.Context, taskID string, scope
 		b.setTask(taskID, nil)
 		return nil, err
 	}
+	kt.scopeDomains = slices.Clone(scopeDomains)
+	kt.scopeCIDRs = slices.Clone(scopeCIDRs)
 	kt.verified = true
 	b.setTask(taskID, kt)
 	return kt, nil
@@ -1303,7 +1450,7 @@ func (b *KubernetesBackend) setupTask(ctx context.Context, kt *kubeTask, sh stri
 		kt.proxyPod, kt.proxyUID = n, created.Metadata.UID
 	}
 	if !keepWorker {
-		excludeNodes, err := b.overCapNodes(ctx)
+		excludeNodes, err := b.workerExcludeNodes(ctx, kt.taskID)
 		if err != nil {
 			return err
 		}
@@ -1494,6 +1641,85 @@ func (b *KubernetesBackend) killWorker(ctx context.Context, taskID, uid string) 
 	return nil
 }
 
+// Rotate stops and recreates a task's worker+proxy pods with a per-task
+// kubernetes.io/hostname NotIn exclusion list, keeping the task's workspace
+// volume, proxy Service, and policies intact. If PinNode is set or excluding
+// req.ExcludeNodes would leave zero schedulable nodes, it logs and returns
+// Rotated=false without disrupting the running worker (never-deadlock rule).
+func (b *KubernetesBackend) Rotate(ctx context.Context, taskID string, req RotateRequest) (RotateResponse, error) {
+	if err := kubeTaskID(taskID); err != nil {
+		return RotateResponse{}, err
+	}
+	if err := ValidateRotateRequest(&req); err != nil {
+		return RotateResponse{}, err
+	}
+	if b.cfg.PinNode != "" {
+		log.Printf("[runner] rotate task %s: PinNode=%s configured; skipping rotation", taskID, b.cfg.PinNode)
+		return RotateResponse{Rotated: false, Reason: "pin_node_configured"}, nil
+	}
+	schedulable, err := b.schedulableNodeNames(ctx)
+	if err != nil {
+		return RotateResponse{}, err
+	}
+	if len(schedulable) < 2 || remainingSchedulable(schedulable, req.ExcludeNodes) == 0 {
+		log.Printf("[runner] rotate task %s: no alternative schedulable node (schedulable=%v exclude=%v); no-op", taskID, schedulable, req.ExcludeNodes)
+		return RotateResponse{Rotated: false, Reason: "no_alternative_node"}, nil
+	}
+
+	unlock, deleted := b.lockTask(taskID)
+	defer unlock()
+	if deleted {
+		return RotateResponse{}, fmt.Errorf("%w: task %s was deleted", ErrNotFound, taskID)
+	}
+
+	kt := &kubeTask{taskID: taskID, hash: kubeTaskHash(taskID)}
+	if cur := b.getTask(taskID); cur != nil {
+		cp := *cur
+		kt = &cp
+	}
+	scopeDomains := req.ScopeDomains
+	scopeCIDRs := req.ScopeCIDRs
+	if len(scopeDomains) == 0 && len(scopeCIDRs) == 0 {
+		scopeDomains = slices.Clone(kt.scopeDomains)
+		scopeCIDRs = slices.Clone(kt.scopeCIDRs)
+	}
+	scopeCIDRs = b.scopeForCluster(scopeCIDRs)
+
+	// Best-effort kill of in-flight processes in the current worker before pod replacement.
+	if kt.workerPod != "" {
+		kctx, kcancel := context.WithTimeout(ctx, 5*time.Second)
+		_, _, _, _, _ = b.podExec(kctx, kt.workerPod, []string{"/usr/local/bin/artex-exec-wrap", "--kill-uid", strconv.Itoa(WorkerUID)}, 4096)
+		kcancel()
+	}
+
+	prevExcl := b.taskExcludedNodes(taskID)
+	b.setTaskExcludedNodes(taskID, req.ExcludeNodes)
+
+	sh := sha256Hex(scopeFingerprint(scopeDomains, scopeCIDRs))
+	kt.verified = false
+	if err := b.setupTask(ctx, kt, sh, false, false, scopeDomains, scopeCIDRs); err != nil {
+		b.setTaskExcludedNodes(taskID, prevExcl)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		if _, cerr := b.cleanupTask(cctx, kt.hash); cerr != nil {
+			log.Printf("[runner] cleanup after failed rotate of task %s: %v", taskID, cerr)
+			err = errors.Join(err, cerr)
+		}
+		b.setTask(taskID, nil)
+		return RotateResponse{}, err
+	}
+	kt.scopeDomains = slices.Clone(scopeDomains)
+	kt.scopeCIDRs = slices.Clone(scopeCIDRs)
+	kt.verified = true
+	b.setTask(taskID, kt)
+
+	newNode := ""
+	if p, perr := b.getPod(ctx, kt.workerPod); perr == nil && p != nil {
+		newNode = p.Spec.NodeName
+	}
+	return RotateResponse{Rotated: true, NodeName: newNode}, nil
+}
+
 // Delete removes the task's pods, proxy service and network policies, keeping the
 // workspace directory on the volume. Objects are found by label, so a task this
 // process does not track (failed setup, lost state) is still cleaned up. Policies
@@ -1510,6 +1736,7 @@ func (b *KubernetesBackend) Delete(ctx context.Context, taskID string) error {
 		return err
 	}
 	b.setTask(taskID, nil)
+	b.setTaskExcludedNodes(taskID, nil)
 	b.mu.Lock()
 	b.locks[taskID].deletes++ // this call holds a reference: the entry exists
 	b.mu.Unlock()

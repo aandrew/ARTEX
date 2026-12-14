@@ -176,6 +176,22 @@ func (b *DockerBackend) Nodes(ctx context.Context) ([]NodeInfo, error) {
 	return []NodeInfo{{Name: name, Ready: b.Ping(ctx) == nil}}, nil
 }
 
+// Placement reports the runner's own single host for any valid task ID in Docker mode.
+func (b *DockerBackend) Placement(_ context.Context, taskID string) (TaskPlacement, error) {
+	if err := ValidateTaskID(taskID); err != nil {
+		return TaskPlacement{}, err
+	}
+	name, err := os.Hostname()
+	if err != nil {
+		name = ""
+	}
+	return TaskPlacement{
+		TaskID:   taskID,
+		NodeName: name,
+		Backend:  BackendDocker,
+	}, nil
+}
+
 // Recover discovers existing runner-created containers by label on startup.
 // It strictly filters by artex.managed_by=artex-runner so it never adopts foreign containers.
 func (b *DockerBackend) Recover(ctx context.Context) (int, error) {

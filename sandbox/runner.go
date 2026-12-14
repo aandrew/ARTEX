@@ -51,6 +51,8 @@ func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, err
 	rs.mux.HandleFunc("GET /v1/nodes", rs.withAuth(rs.handleNodes))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/exec", rs.withAuth(rs.handleExec))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/kill", rs.withAuth(rs.handleKill))
+	rs.mux.HandleFunc("GET /v1/tasks/{id}/placement", rs.withAuth(rs.handlePlacement))
+	rs.mux.HandleFunc("POST /v1/tasks/{id}/rotate", rs.withAuth(rs.handleRotate))
 	rs.mux.HandleFunc("DELETE /v1/tasks/{id}", rs.withAuth(rs.handleDelete))
 	return rs, nil
 }
@@ -167,6 +169,59 @@ func (rs *RunnerServer) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRunnerJSON(w, http.StatusOK, DeleteResponse{Deleted: true})
+}
+
+// handlePlacement reports which host currently runs a task's worker.
+// Optional capability — backends without PlacementReporter answer 501.
+func (rs *RunnerServer) handlePlacement(w http.ResponseWriter, r *http.Request) {
+	taskID := r.PathValue("id")
+	if err := ValidateTaskID(taskID); err != nil {
+		writeRunnerErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reporter, ok := rs.backend.(PlacementReporter)
+	if !ok || reporter == nil {
+		writeRunnerErr(w, http.StatusNotImplemented, "this backend does not report task placement")
+		return
+	}
+	p, err := reporter.Placement(r.Context(), taskID)
+	if err != nil {
+		rs.writeBackendErr(w, err)
+		return
+	}
+	writeRunnerJSON(w, http.StatusOK, p)
+}
+
+// handleRotate stops and recreates a task's runtime excluding the specified nodes.
+// Optional capability — single-host backends (Docker) do not implement TaskRotator
+// and answer 501.
+func (rs *RunnerServer) handleRotate(w http.ResponseWriter, r *http.Request) {
+	taskID := r.PathValue("id")
+	if err := ValidateTaskID(taskID); err != nil {
+		writeRunnerErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rotator, ok := rs.backend.(TaskRotator)
+	if !ok || rotator == nil {
+		writeRunnerErr(w, http.StatusNotImplemented, "this backend does not support worker rotation")
+		return
+	}
+	var req RotateRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeRunnerErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if err := ValidateRotateRequest(&req); err != nil {
+		writeRunnerErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := rotator.Rotate(r.Context(), taskID, req)
+	if err != nil {
+		rs.writeBackendErr(w, err)
+		return
+	}
+	writeRunnerJSON(w, http.StatusOK, res)
 }
 
 func (rs *RunnerServer) writeBackendErr(w http.ResponseWriter, err error) {

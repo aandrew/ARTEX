@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -12,6 +13,9 @@ var (
 	// A scope domain: labels of letters, digits, '-' or '_', optionally "*." first.
 	// Used as fallback for non-ASCII Unicode domains; ASCII domains use a zero-alloc fast path.
 	scopeDomainRE = regexp.MustCompile(`^(\*\.)?[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)*\.?$`)
+	// excludeHostnameRE matches plain node hostnames permitted by the task-pods
+	// ValidatingAdmissionPolicy CEL expression for kubernetes.io/hostname NotIn.
+	excludeHostnameRE = regexp.MustCompile(`^[a-zA-Z0-9.-]+$`)
 )
 
 func isValidTaskID(id string) bool {
@@ -189,6 +193,49 @@ func ValidateExecRequest(req *ExecRequest) error {
 		return fmt.Errorf("%w: scope lists longer than %d bytes", ErrBadRequest, MaxScopeBytes)
 	}
 	return ValidateEnv(req.Env)
+}
+
+// ValidateExcludeNodes validates, deduplicates, and sorts node hostnames for
+// kubernetes.io/hostname NotIn affinity, matching the admission policy regex.
+func ValidateExcludeNodes(nodes []string) ([]string, error) {
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(nodes))
+	out := make([]string, 0, len(nodes))
+	for _, raw := range nodes {
+		name := strings.TrimSpace(raw)
+		if name == "" || len(name) > 253 || !excludeHostnameRE.MatchString(name) {
+			return nil, fmt.Errorf("%w: invalid exclude node hostname %q", ErrBadRequest, raw)
+		}
+		if _, dup := seen[name]; !dup {
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ValidateRotateRequest validates and canonicalizes a RotateRequest in place.
+func ValidateRotateRequest(req *RotateRequest) error {
+	if req == nil {
+		return fmt.Errorf("%w: empty rotate request", ErrBadRequest)
+	}
+	excl, err := ValidateExcludeNodes(req.ExcludeNodes)
+	if err != nil {
+		return err
+	}
+	req.ExcludeNodes = excl
+	if len(req.ScopeDomains) > MaxScopeEntries || len(req.ScopeCIDRs) > MaxScopeEntries {
+		return fmt.Errorf("%w: more than %d scope entries", ErrBadRequest, MaxScopeEntries)
+	}
+	req.ScopeDomains, _ = filterScope(req.ScopeDomains, canonScopeDomain)
+	req.ScopeCIDRs, _ = filterScope(req.ScopeCIDRs, canonScopeCIDR)
+	if joinedLen(req.ScopeDomains) > MaxScopeBytes || joinedLen(req.ScopeCIDRs) > MaxScopeBytes {
+		return fmt.Errorf("%w: scope lists longer than %d bytes", ErrBadRequest, MaxScopeBytes)
+	}
+	return nil
 }
 
 // filterScope keeps the canonical form of each entry canon accepts and returns

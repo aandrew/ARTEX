@@ -95,6 +95,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 			return fmt.Errorf("%w: %s", ErrNotFound, msg)
 		case http.StatusConflict:
 			return fmt.Errorf("%w: %s", ErrDockerUnavailable, msg)
+		case http.StatusNotImplemented:
+			return fmt.Errorf("%w: %s", ErrNotSupported, msg)
 		default:
 			return fmt.Errorf("%w: HTTP %d: %s", ErrRunnerUnavailable, resp.StatusCode, msg)
 		}
@@ -141,5 +143,25 @@ func (c *Client) Delete(ctx context.Context, taskID string) (DeleteResponse, err
 	}
 	var out DeleteResponse
 	err := c.doJSON(ctx, http.MethodDelete, "/v1/tasks/"+url.PathEscape(taskID), nil, &out)
+	return out, err
+}
+
+// Placement calls GET /v1/tasks/{id}/placement.
+func (c *Client) Placement(ctx context.Context, taskID string) (TaskPlacement, error) {
+	if err := ValidateTaskID(taskID); err != nil {
+		return TaskPlacement{}, err
+	}
+	var out TaskPlacement
+	err := c.doJSON(ctx, http.MethodGet, "/v1/tasks/"+url.PathEscape(taskID)+"/placement", nil, &out)
+	return out, err
+}
+
+// Rotate calls POST /v1/tasks/{id}/rotate.
+func (c *Client) Rotate(ctx context.Context, taskID string, req RotateRequest) (RotateResponse, error) {
+	if err := ValidateTaskID(taskID); err != nil {
+		return RotateResponse{}, err
+	}
+	var out RotateResponse
+	err := c.doJSON(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(taskID)+"/rotate", req, &out)
 	return out, err
 }

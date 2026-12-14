@@ -67,6 +67,7 @@ var (
 	ErrBadRequest        = errors.New("sandbox runner invalid request")
 	ErrNotFound          = errors.New("sandbox task not found")
 	ErrDockerUnavailable = errors.New("sandbox runner cannot reach docker")
+	ErrNotSupported      = errors.New("sandbox runner operation not supported")
 	// ErrMissingSandboxContext marks a call that never reached the runner: the
 	// context carries no task sandbox run info (e.g. a standalone chat agent,
 	// #805). It is deliberately not runner-unavailable: the runner may be
@@ -139,6 +140,44 @@ type NodesResponse struct {
 // expose hosts instead of showing an empty fleet.
 type NodesLister interface {
 	Nodes(ctx context.Context) ([]NodeInfo, error)
+}
+
+// TaskPlacement reports which host currently runs a task's worker (GET /v1/tasks/{id}/placement).
+// For Kubernetes this is the worker pod's spec.nodeName once scheduled; for Docker
+// it is the runner's own single host.
+type TaskPlacement struct {
+	TaskID   string `json:"task_id"`
+	NodeName string `json:"node_name,omitempty"`
+	Backend  string `json:"backend,omitempty"`
+}
+
+// PlacementReporter is the optional Backend capability behind GET /v1/tasks/{id}/placement.
+type PlacementReporter interface {
+	Placement(ctx context.Context, taskID string) (TaskPlacement, error)
+}
+
+// RotateRequest is the request body for POST /v1/tasks/{id}/rotate.
+// ExcludeNodes lists hostnames the replacement worker pod must avoid (NotIn
+// kubernetes.io/hostname nodeAffinity). ScopeDomains/ScopeCIDRs are optional;
+// when omitted the backend reuses the task's last known scope.
+type RotateRequest struct {
+	ExcludeNodes []string `json:"exclude_nodes,omitempty"`
+	ScopeDomains []string `json:"scope_domains,omitempty"`
+	ScopeCIDRs   []string `json:"scope_cidrs,omitempty"`
+}
+
+// RotateResponse is the response body for POST /v1/tasks/{id}/rotate.
+type RotateResponse struct {
+	Rotated  bool   `json:"rotated"`
+	NodeName string `json:"node_name,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// TaskRotator is the optional Backend capability behind POST /v1/tasks/{id}/rotate.
+// KubernetesBackend implements it; single-host backends (DockerBackend) do not
+// and answer 501.
+type TaskRotator interface {
+	Rotate(ctx context.Context, taskID string, req RotateRequest) (RotateResponse, error)
 }
 
 // PanelConfig holds panel-side sandbox configuration parsed from env.

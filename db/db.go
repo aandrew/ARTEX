@@ -460,8 +460,8 @@ var builtinSkillVisibility = map[string][]string{
 	"cloud-credential-reach-review": {"pentest", "worker"},
 	"agentic-intrusion-hunt":        {"pentest", "worker"},
 
-	// Multi-host fleet planning guidance: visible to orchestrators only (inert on single host).
-	"fleet-engagement": {"planner", "mainagent"},
+	// Multi-host fleet guidance: visible to orchestrators and workers (inert on single host).
+	"fleet-engagement": {"planner", "mainagent", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
