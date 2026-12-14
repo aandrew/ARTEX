@@ -99,3 +99,22 @@ Per instruction, the old build is fully retired to move forward off one base
 - data-bearing old dirs renamed aside into `~/workspace/retired-artex-20261214/`:
   `artex/` (old stack deploy dir incl. 489 MB evidence), `artex-preview/`, `artex-v2/`,
   `artex-english-recon/`.
+
+## Deploy 4 — phase 3: outcome-based worker rotation (2026-12-14 ~08:11 UTC)
+
+Promoted `fa4936ce` on `feature/fleet-rotation`: target-block-aware rotation
+(EGRESS-BLOCKED worker self-report + no-progress triggers → kill → rotate-with-
+exclusion → resume), placement reporting (GET /v1/tasks/{id}/placement), and the
+ARTEX_SYNTHETIC=1-gated `synthetic/` end-to-end suite (7 scenarios, real panel +
+runner + fake kube + rejecting target).
+
+Images: artex-main-roles:0.7.1-fa4936ce-ext6 (canonical recipe, image skills ==
+checkout, 38 packs), artex-runner-main:0.7.1-fa4936ce. Verified live: both
+processes at 0.7.1+main-fa4936ce, runner healthy (recovered 0), /api/health OK,
+/v1/nodes one ready host, /v1/tasks/{id}/placement answers (docker backend),
+public 302 / origin-direct 403, fleet-engagement visible to agents 2/3/4
+(planner+mainagent+worker). Rotation itself is kube-only and inert in this
+single-host Docker production until the k3s fleet exists — by design; the block
+detection and prompt surfacing are live now. Gates before deploy: build, gofmt,
+sandbox/agent/db/server-filtered suites green, synthetic green with gate on and
+cleanly skipped with gate off.
